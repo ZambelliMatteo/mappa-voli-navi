@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229i";
+const BUILD = "20261229j";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -70,6 +70,23 @@ const shipCats = {
 const activeFlights = new Set(Object.keys(flightCats));
 const activeShips = new Set(Object.keys(shipCats));
 let flights = new Map(), ships = new Map();
+/* Cache persistente mezzi recenti: alla riapertura la mappa è già popolata
+   mentre la copertura si ricarica in background. Solo campi essenziali. */
+try{
+  const saved = JSON.parse(localStorage.getItem("mappa-voli-cache")||"null");
+  if(saved && Date.now()-saved.t < 30*60*1000)
+    for(const a of saved.items) if(a.hex && a.seenAt > Date.now()-30*60*1000) flights.set(a.hex.toLowerCase(), a);
+}catch(e){}
+let persistTimer = null;
+function persistFlights(){
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(()=>{
+    try{
+      const items=[...flights.values()].slice(0,3500).map(a=>({hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,alt_baro:a.alt_baro,category:a.category,source:a.source,seenAt:a.seenAt}));
+      localStorage.setItem("mappa-voli-cache", JSON.stringify({t:Date.now(),items}));
+    }catch(e){}
+  }, 3000);
+}
 let paused = false, detailOpenSince = 0;
 let mode = "voli";
 try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi") mode = saved; }catch(e){}
@@ -204,10 +221,16 @@ async function loadFlights(signal){
      (fusione 12 min sotto). */
   const all = queryCenters();
   const isGuaranteed = p => guaranteedCenters.some(g=>g[0]===p[0]&&g[1]===p[1]);
-  const head = all.filter(isGuaranteed), rest = all.filter(p=>!isGuaranteed(p));
-  const off = rest.length ? centerRotation % rest.length : 0;
-  centerRotation += 9;
-  const centers = [...head, ...rest.slice(off), ...rest.slice(0,off)];
+  const head = all.filter(isGuaranteed).slice(0,4), rest = all.filter(p=>!head.includes(p)); /* 4 garantiti nel burst, gli altri in coda prioritaria */
+  /* Ordine bilanciato per settore di longitudine (6 settori da 60°):
+     il budget iniziale copre TUTTI i continenti a rotazione, non solo
+     i primi centri. I centri non raggiunti vanno in coda background. */
+  const sectors=[[],[],[],[],[],[]];
+  for(const q of rest) sectors[clamp(Math.floor((q[1]+180)/60),0,5)].push(q);
+  const balanced=[];
+  for(let i=0,added=true;added;i++){ added=false;
+    for(const sec of sectors) if(sec[i]){ balanced.push(sec[i]); added=true; } }
+  const centers = [...head, ...balanced];
   const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
   if(z <= 6){
@@ -244,6 +267,7 @@ async function loadFlights(signal){
      di cache sono gratis); oltre, i centri restano ai dati fusi e al
      refresh successivo, con ordine ruotato. Niente martellamento 429. */
   let networkOk = 0;
+  const loadedKeys = new Set();
   const jobs = centers.map(([lat,lon], idx) => async () => {
     /* Le due rotte adsb.lol si alternano come prima scelta per centro:
        il budget rate-limit si spalma sui due proxy. */
@@ -257,6 +281,7 @@ async function loadFlights(signal){
       try{
         const data = await fetchJson(url, 12000, signal, 180000);
         sourceOk(route.label); ok++; if(!cached) networkOk++;
+        loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
           found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
@@ -271,7 +296,51 @@ async function loadFlights(signal){
   const cutoff = Date.now() - 12*60*1000;
   for(const [id,a] of flights) if(a.seenAt > cutoff && !found.has(id)) found.set(id, a);
   if(found.size || ok) flights = found;
-  return {ok, errors, count:found.size};
+  persistFlights();
+  /* Copertura progressiva: i centri non scaricati in questo giro vanno
+     in coda background con pacing rispettoso (1 richiesta ogni 5 s,
+     rotte alternate: ~6/min per rotta). In ~2 minuti la vista mondiale
+     si completa su tutti i continenti senza martellare i proxy. */
+  const missing = centers.filter(([lat,lon])=>!loadedKeys.has(lat.toFixed(1)+","+lon.toFixed(1)));
+  coverageTotal = centers.length; coverageLoaded = centers.length - missing.length;
+  startCoverageQueue(missing, radius, militaryIds);
+  return {ok, errors, count:found.size, coverage:{loaded:coverageLoaded,total:coverageTotal}};
+}
+let coverageTotal = 0, coverageLoaded = 0, coverageTimer = null, coverageGen = 0;
+function startCoverageQueue(missing, radius, militaryIds){
+  clearTimeout(coverageTimer);
+  const gen = ++coverageGen;
+  if(!missing.length || mode!=="voli") return;
+  const routes = [
+    {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
+  ];
+  let idx = 0;
+  const step = async () => {
+    if(gen !== coverageGen || mode!=="voli" || paused || document.hidden) return;
+    if(idx >= missing.length) return;
+    const [lat,lon] = missing[idx++];
+    const ordered = idx%2 ? [routes[1],routes[0],routes[2]] : routes;
+    for(const route of ordered){
+      if(!sourceReady(route.label)) continue;
+      try{
+        const data = await fetchJson(route.url(lat,lon), 12000, null, 180000);
+        sourceOk(route.label);
+        for(const a of data.ac||data.aircraft||[]){
+          if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
+          flights.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
+        }
+        coverageLoaded++;
+        renderMarkers(); persistFlights();
+        setStatus(`✈ ${flights.size} in quest'area · caricamento copertura ${coverageLoaded}/${coverageTotal}…`);
+        break;
+      }catch(e){ sourceFailed(route.label, e); }
+    }
+    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 4000);
+    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ✈ ${flights.size} · copertura completa`);
+  };
+  coverageTimer = setTimeout(step, 4000);
 }
 function shipCategory(type){
   const t=Number(type);
@@ -830,7 +899,7 @@ async function refresh(){
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
     const total = mode==="voli" ? flights.size : ships.size;
     if(!total) setStatus(mode==="voli" ? "Nessun volo in quest'area o fonte non raggiungibile" : "Nessuna nave in quest'area o fonte non raggiungibile");
-    else setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+flights.size : "▲ "+ships.size}`);
+    else setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+flights.size : "▲ "+ships.size}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen) armRefreshTimer(); }
 }
