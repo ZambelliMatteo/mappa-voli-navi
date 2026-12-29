@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229g` (visibile nel pannello filtri; asset con query `?v=20261229g` per evitare cache vecchie).
+Build corrente: `20261229h` (visibile nel pannello filtri; asset con query `?v=20261229h` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -46,3 +46,5 @@ Build corrente: `20261229g` (visibile nel pannello filtri; asset con query `?v=2
 - **Niente mappa vuota per campionamento:** sagome su canvas unico fino a ~5.000-6.500 mezzi disegnati; oltre, campione distribuito a griglia (round-robin per cella) così ogni zona resta popolata. I contatori mostrano i mezzi reali nell'area visibile.
 - **Fusione dati:** se una query fallisce per rate-limit, i mezzi già noti (ultimi 12-20 minuti) restano visibili invece di svuotare la mappa.
 - Limite residuo: il raggio massimo delle fonti voli è 250 nm per query (500 nm = HTTP 400 verificato) e Open Waters AIS applica un rate-limit severo (429 verificato con query ravvicinate): a vista mondiale la copertura è ampia ma non letteralmente ogni mezzo del pianeta.
+
+Build 20261229h: copertura Americhe corretta — centri di query interlacciati per settore di longitudine (gli hub europei non riempiono più il tetto) e fallback per singolo centro tra le rotte proxy (adsb.fi in rate-limit 429 non lascia più l'America vuota; adsb.lol via corsproxy.link/site verificata 200 su New York, Chicago, Dallas, Los Angeles, Miami, San Paolo, Buenos Aires).

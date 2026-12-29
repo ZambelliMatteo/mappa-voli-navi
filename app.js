@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229g";
+const BUILD = "20261229h";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -129,7 +129,7 @@ const hubs = [
 function queryCenters(){
   const z = map.getZoom(), b = viewBounds(0.1), c = map.getCenter();
   if(z >= 8) return [[c.lat, c.lng]];
-  const cap = z<=2 ? 36 : z===3 ? 30 : z===4 ? 24 : z===5 ? 16 : z===6 ? 9 : 4;
+  const cap = z<=2 ? 48 : z===3 ? 36 : z===4 ? 28 : z===5 ? 18 : z===6 ? 10 : 4;
   const south=clamp(b.getSouth(),-72,80), north=clamp(b.getNorth(),-72,80);
   const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
   const hDeg = Math.max(north-south, 2), wDeg = Math.max(east-west, 2);
@@ -145,8 +145,14 @@ function queryCenters(){
     if(out.length >= cap) return;
     if(out.every(q=>map.distance(q,[lat,lon]) > minDist)) out.push([lat,lon]);
   };
-  /* Prima gli hub reali dentro l'area (traffico vero), poi la griglia. */
-  for(const p of hubs) if(inView(p[0],p[1],b)) push(p[0],p[1]);
+  /* Hub reali dentro l'area, INTERLACCIATI per settore di longitudine
+     (Americhe/Atlantico-Europa/Asia-Pacifico a rotazione): prima gli hub
+     europei riempivano il tetto e le Americhe restavano scoperte. */
+  const inside = hubs.filter(p=>inView(p[0],p[1],b));
+  const sectors = [[],[],[],[]];
+  for(const p of inside) sectors[clamp(Math.floor((p[1]+180)/90),0,3)].push(p);
+  for(let i=0,added=true;added;i++){ added=false;
+    for(const sec of sectors) if(sec[i]){ push(sec[i][0],sec[i][1]); added=true; } }
   for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
     push(south + hDeg*(j+.5)/rows, west + wDeg*(i+.5)/cols);
   if(!out.length) out.push([c.lat, c.lng]);
@@ -200,26 +206,31 @@ async function loadFlights(signal){
      adsb.fi/adsb.lol diretti non inviano header CORS: il browser li blocca.
      Raggio max fonte: 250 nm (500 nm = HTTP 400 verificato). */
   const routes = [
-    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(1)}/${lon.toFixed(1)}/${radius}`},
+    {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
     {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
+    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(1)}/${lon.toFixed(1)}/${radius}`}
   ];
-  for(const route of routes){
-    let routeOk = 0;
-    const jobs = centers.map(([lat,lon]) => async () => {
+  /* Fallback PER CENTRO, non per rotta globale: prima, se una rotta dava
+     qualche risultato (es. Europa) ma era in rate-limit sulle Americhe
+     (adsb.fi 429 verificato 2026-12-29), i centri mancanti non venivano
+     mai riprovati e l'America restava vuota. Ora ogni centro prova le
+     rotte in ordine finché una risponde; cooldown su 429 per rotta. */
+  const jobs = centers.map(([lat,lon]) => async () => {
+    for(const route of routes){
+      if(!sourceReady(route.label)) continue;
       try{
-        const data = await fetchJson(route.url(lat,lon), 12000, signal, 45000);
-        routeOk++; ok++;
+        const data = await fetchJson(route.url(lat,lon), 12000, signal, 60000);
+        sourceOk(route.label); ok++;
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
           found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
         }
-      }catch(e){ if(signal.aborted) throw e; errors++; }
-    });
-    await inBatches(jobs, 6, signal);
-    if(found.size) break;
-    if(routeOk === centers.length) break; /* fonte ok, zero voli reali */
-  }
+        return;
+      }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
+    }
+  });
+  await inBatches(jobs, 3, signal);
   /* Fusione con i dati precedenti: se una query fallisce (rate-limit),
      i mezzi già noti restano visibili invece di svuotare la mappa. */
   const cutoff = Date.now() - 12*60*1000;
