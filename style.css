@@ -66,6 +66,10 @@ button:active{opacity:.75}
 .detail h2{font-size:20px;margin:0 0 4px;line-height:1.15}
 .detail p{margin:5px 0;color:#c8d9ec;line-height:1.42;font-size:14px}
 .detail .route{font-size:17px;color:#fff;font-weight:800}
+.detail .route-uncertain{color:#ffb02e}
+.detail .route-muted{color:#91a9c2;font-size:15px}
+.detail .route-details{margin-top:6px}
+.detail .route-details summary{cursor:pointer;color:#c8d9ec;font-size:13px;padding:4px 0}
 .detail-close{position:absolute;right:10px;top:8px;width:32px;height:32px;border:0;border-radius:50%;background:rgba(255,255,255,.09);font-size:22px;cursor:pointer}
 /* Barra meteo FLUTTUANTE: staccata dal bordo inferiore (sopra
    attribution e safe-area), margini laterali, ombra marcata. */
