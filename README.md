@@ -20,8 +20,8 @@ Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e met
 Verifica dal vivo del 2026-12-29:
 
 - **Voli:** catena di rotte verificata dal vivo il 2026-12-29 con header `Origin: https://zambellimatteo.github.io`: (1) `api.airplanes.live` diretto — invia `Access-Control-Allow-Origin: *` ma risponde **403** su alcune reti/IP (verificato da IP datacenter e segnalato dal telefono); (2) `opendata.adsb.fi` via proxy CORS pubblico `corsproxy.link` — **200** con `Access-Control-Allow-Origin: *`, 54-78 aerei reali su Roma/Milano in ~1 s; (3) `api.adsb.lol` via `corsproxy.site` — **200** con `Access-Control-Allow-Origin: *`, 47-75 aerei in ~1,5-2,5 s. `adsb.fi`/`adsb.lol` diretti rispondono 200 ai server ma **senza header CORS** (il browser li blocca) e con rate-limit 429 se interrogati troppo spesso: per questo passano dai proxy, che sono servizi pubblici gratuiti senza garanzia di continuità — se un proxy cade, la catena prova la rotta successiva e la pagina dichiara la fonte usata nel dettaglio volo. La copertura dipende dai ricevitori volontari ADS-B e dalle query per area/centri.
-- **Navi:** Open Waters AIS e facha.dev inviano header CORS; Digitraffic copre il Baltico. L'AIS gratuito è soprattutto costiero e nei porti: le navi in pieno oceano possono non comparire. I limiti anonimi delle fonti possono ridurre temporaneamente i risultati.
-- **Meteo:** Open-Meteo invia header CORS (griglia 24×14 = 336 punti verificata 200 il 2026-12-29); le zone sono interpolate e sfumate da quella griglia, non un radar meteorologico continuo: i confini delle zone sono approssimati.
+- **Navi:** Open Waters AIS e facha.dev inviano header CORS; Digitraffic copre il Baltico. L'AIS gratuito è soprattutto costiero e nei porti: le navi in pieno oceano possono non comparire. Open Waters rifiuta box grandi (verificato 2026-12-29: 8°×10° = 200, 10°×14° = 400 "bbox not allowed for this key") e ha rate-limit 429: il sito usa box max 6°×8° su fino a 8 porti principali nell'area visibile, cache 3 min, backoff esponenziale su 429, e in parallelo facha.dev (raggio 30 km) su 4 porti, così se una fonte è in rate-limit l'altra copre e le navi compaiono a ogni zoom.
+- **Meteo:** Open-Meteo invia header CORS; a zoom mondiale la griglia 24×14 viene richiesta a blocchi da 84 punti in parallelo (verificato 200 in ~0,7 s per blocco il 2026-12-29; la richiesta unica da 336 punti/185 KB andava in timeout nel browser). Le zone sono interpolate e sfumate da quella griglia, non un radar meteorologico continuo: i confini delle zone sono approssimati.
 - **Rotte voli:** adsbdb invia header CORS, ma non tutti i callsign hanno una rotta nota.
 - Nessun dato viene inventato: se una fonte non risponde, la pagina lo segnala e conserva gli ultimi dati reali caricati.
 
@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229e` (visibile nel pannello filtri; asset con query `?v=20261229e` per evitare cache vecchie).
+Build corrente: `20261229f` (visibile nel pannello filtri; asset con query `?v=20261229f` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 

@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229e";
+const BUILD = "20261229f";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -94,7 +94,7 @@ async function fetchJson(url, timeout=12000, signal=null, cacheMs=0){
   if(signal){ if(signal.aborted) ctl.abort(); else signal.addEventListener("abort", onAbort, {once:true}); }
   try{
     const r = await fetch(url, {signal:ctl.signal, headers:{Accept:"application/json"}});
-    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    if(!r.ok){ const err=new Error(`HTTP ${r.status}`); err.status=r.status; throw err; }
     const data = await r.json();
     if(cacheMs){
       fetchCache.set(url, {t:Date.now(), data});
@@ -240,73 +240,95 @@ function addShip(found,s){
   const old=found.get(String(s.mmsi));
   found.set(String(s.mmsi), {...old,...s, category:shipCategory(s.type), seenAt:Date.now()});
 }
+/* Backoff per fonte: su 429 la fonte riposa (raddoppia fino a 10 min)
+   e le altre coprono; niente martellamento che prolunga il rate-limit. */
+const sourceCooldown = new Map();
+function sourceReady(name){ return Date.now() >= (sourceCooldown.get(name)?.until || 0); }
+function sourceFailed(name, err){
+  if(err && err.status === 429){
+    const prev = sourceCooldown.get(name)?.wait || 60000;
+    const wait = Math.min(prev*2, 600000);
+    sourceCooldown.set(name, {until: Date.now()+wait, wait});
+  }
+}
+function sourceOk(name){ sourceCooldown.delete(name); }
 async function loadShips(signal){
   const found=new Map(); let ok=0,errors=0;
-  const z=map.getZoom(), b=viewBounds(0.08);
-  /* A zoom largo: box grandi centrate sui porti principali dentro
-     l'area (max 8, distribuite); zoomati: tasselli sul viewport.
-     Open Waters ha rate-limit severo (429 verificato): cache 90 s,
-     richieste a coppie e fusione con i dati precedenti. */
-  const boxes=[];
-  if(z<=3){
-    const inside = ports.filter(p=>inView(p[0],p[1],b));
-    const chosen=[];
-    for(const p of inside){
-      if(chosen.length>=8) break;
-      if(chosen.every(q=>map.distance(q,p)>1100000)) chosen.push(p);
-    }
-    for(const p of inside){ if(chosen.length>=8) break; if(!chosen.includes(p)) chosen.push(p); }
-    for(const [lat,lon] of chosen) boxes.push([lat-7,lon-9,lat+7,lon+9]);
-    if(!boxes.length) boxes.push([south,west,north,east]);
-  } else {
-    const cap = 4;
-    const aspect = Math.max(east-west,1)/Math.max(north-south,1);
-    let rows = clamp(Math.round(Math.sqrt(cap/aspect)),1,2);
-    let cols = clamp(Math.round(cap/rows),1,2);
+  const z=map.getZoom(), b=viewBounds(0.08), c=map.getCenter();
+  const south=clamp(b.getSouth(),-80,80), north=clamp(b.getNorth(),-80,80);
+  const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
+  /* Open Waters rifiuta box grandi: verificato dal vivo 2026-12-29,
+     8°x10° = 200, 10°x14° = 400 "bbox not allowed for this key".
+     Quindi box max 6°x8° centrate sui porti principali dentro l'area
+     visibile (distribuite, max 10): navi visibili a ogni zoom, anche
+     mondiale/continentale, senza zoomare. Cache 3 min. */
+  const inside = ports.filter(p=>inView(p[0],p[1],b));
+  const chosen=[];
+  const minSep = z<=2 ? 1400000 : z<=3 ? 900000 : z<=4 ? 550000 : 300000;
+  for(const p of inside){ if(chosen.length>=8) break;
+    if(chosen.every(q=>map.distance(q,p)>minSep)) chosen.push(p); }
+  for(const p of inside){ if(chosen.length>=8) break; if(!chosen.includes(p)) chosen.push(p); }
+  let boxes;
+  if(z>=6){
+    /* Zoomati: tasselli sul viewport, ciascuno entro il limite fonte. */
+    boxes=[];
+    const rows=clamp(Math.ceil((north-south)/6),1,2), cols=clamp(Math.ceil((east-west)/8),1,2);
     for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
       boxes.push([south+(north-south)*j/rows, west+(east-west)*i/cols,
                   south+(north-south)*(j+1)/rows, west+(east-west)*(i+1)/cols]);
+  } else if(chosen.length){
+    boxes = chosen.map(([lat,lon])=>[lat-3,lon-4,lat+3,lon+4]);
+  } else {
+    boxes = [[c.lat-3,c.lng-4,c.lat+3,c.lng+4]];
   }
-  const jobs = boxes.map(box => async () => {
-    try{
-      const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,13000,signal,90000);
-      ok++;
-      for(const f of data.features||[]){
-        const p=f.properties||{}, coords=f.geometry?.coordinates||[];
-        addShip(found,{mmsi:p.mmsi||f.id,name:p.name,type:p.type,lat:coords[1],lon:coords[0],
-          sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,source:"Open Waters AIS",positionAt:p.position_at});
-      }
-    }catch(e){ if(signal.aborted) throw e; errors++; }
-  });
-  await inBatches(jobs, 2, signal);
-  if(found.size<10 && z>=6 && !signal.aborted){
-    for(const [lat,lon] of queryCenters().slice(0,2)){
+  if(sourceReady("openwaters")){
+    const jobs = boxes.map(box => async () => {
       try{
-        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,9000,signal,60000);
-        ok++;
+        const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,13000,signal,180000);
+        ok++; sourceOk("openwaters");
+        for(const f of data.features||[]){
+          const p=f.properties||{}, coords=f.geometry?.coordinates||[];
+          addShip(found,{mmsi:p.mmsi||f.id,name:p.name,type:p.type,lat:coords[1],lon:coords[0],
+            sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,source:"Open Waters AIS",positionAt:p.position_at});
+        }
+      }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("openwaters", e); }
+    });
+    await inBatches(jobs, 3, signal);
+  }
+  /* facha.dev (raggio 30 km, CORS verificato) sui porti visibili:
+     gira sempre a zoom largo come copertura parallela, così se Open
+     Waters è in rate-limit le navi compaiono lo stesso. Cache 2 min. */
+  if(!signal.aborted && sourceReady("facha")){
+    const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,4));
+    const jobs = fachaPorts.map(([lat,lon]) => async () => {
+      try{
+        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,10000,signal,120000);
+        ok++; sourceOk("facha");
         for(const s of Array.isArray(data)?data:[]){
           addShip(found,{mmsi:s.mmsi,name:s.name,type:s.type,vesselType:s.vesselType,lat:s.latitude,lon:s.longitude,
             sog:s.speedOverGround,cog:s.courseOverGround,heading:s.heading,destination:s.destination,
             imo:s.imoNumber,callSign:s.callSign,source:"facha.dev AIS",positionAt:s.timestamp});
         }
-      }catch(e){ if(signal.aborted) throw e; errors++; }
-    }
+      }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("facha", e); }
+    });
+    if(jobs.length) await inBatches(jobs, 3, signal);
   }
-  if(z>=5 && b.intersects(L.latLngBounds([54,10],[66,31])) && !signal.aborted){
+  if(z>=4 && b.intersects(L.latLngBounds([54,10],[66,31])) && !signal.aborted && sourceReady("digitraffic")){
     try{
       const [loc,meta]=await Promise.all([
-        fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,60000),
-        fetchJson("https://meri.digitraffic.fi/api/ais/v1/vessels",11000,signal,300000)
+        fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,120000),
+        fetchJson("https://meri.digitraffic.fi/api/ais/v1/vessels",11000,signal,600000)
       ]);
-      const byMmsi=new Map((meta||[]).map(v=>[String(v.mmsi),v])); ok++;
+      const byMmsi=new Map((meta||[]).map(v=>[String(v.mmsi),v])); ok++; sourceOk("digitraffic");
       for(const f of loc.features||[]){
         const p=f.properties||{}, m=byMmsi.get(String(p.mmsi))||{}, coords=f.geometry?.coordinates||[];
         addShip(found,{mmsi:p.mmsi,name:m.name,type:m.shipType,lat:coords[1],lon:coords[0],sog:p.sog,cog:p.cog,
           heading:p.heading,destination:m.destination,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
       }
-    }catch(e){ if(signal.aborted) throw e; errors++; }
+    }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("digitraffic", e); }
   }
-  const cutoff = Date.now() - 20*60*1000;
+  /* Dati recenti noti restano visibili se una fonte salta un giro. */
+  const cutoff = Date.now() - 30*60*1000;
   for(const [id,s] of ships) if(s.seenAt > cutoff && !found.has(id)) found.set(id, s);
   if(found.size || ok) ships = found;
   return {ok,errors,count:found.size};
@@ -574,9 +596,17 @@ async function loadWeather(){
   for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
     points.push([south+(north-south)*(j+.5)/rows, west+(east-west)*(i+.5)/cols]);
   try{
-    const lat=points.map(p=>p[0].toFixed(2)).join(","), lon=points.map(p=>p[1].toFixed(2)).join(",");
-    const data=await fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=auto`,16000,weatherCtl.signal,600000);
-    const rowsData=Array.isArray(data)?data:[data];
+    /* Richieste spezzate (max 84 punti): a zoom mondiale la griglia
+       24x14 in una sola URL da 4,6 KB / 185 KB di risposta andava in
+       timeout nel browser ("meteo non disponibile"); a blocchi in
+       parallelo risponde in ~1 s, verificato dal vivo 2026-12-29. */
+    const chunks=[];
+    for(let i=0;i<points.length;i+=84) chunks.push(points.slice(i,i+84));
+    const parts=await Promise.all(chunks.map(chunk=>{
+      const lat=chunk.map(p=>p[0].toFixed(2)).join(","), lon=chunk.map(p=>p[1].toFixed(2)).join(",");
+      return fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=auto`,16000,weatherCtl.signal,600000);
+    }));
+    const rowsData=parts.flatMap(d=>Array.isArray(d)?d:[d]);
     weatherData = {cols, rows, bounds:{south,north,west,east},
       values: rowsData.map(r=>{ const c=r.current||{};
         return {temp:c.temperature_2m, rain:Math.max(c.rain||0,(c.precipitation||0)-(c.snowfall||0)),
