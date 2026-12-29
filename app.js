@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229v";
+const BUILD = "20261229w";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -113,6 +113,7 @@ try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="vol
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
 let selectedRoute = null; /* {hex,o,d,lat,lon}: rotta da ridisegnare a ogni refresh posizione */
+let selectedShipRoute = null; /* {mmsi,port,lat,lon}: curva nave->porto da ridisegnare a ogni refresh */
 let detailToken = 0; /* solo l'ultima selezione può scrivere nella scheda (niente ghost) */
 const weatherOn = new Set();
 let weatherData = null; /* {cols,rows,bounds,values:[{temp,rain,snow,wind}]} */
@@ -641,7 +642,7 @@ async function loadShips(signal){
         for(const f of data.features||[]){
           const p=f.properties||{}, coords=f.geometry?.coordinates||[];
           addShip(found,{mmsi:p.mmsi||f.id,name:p.name,type:p.type,lat:coords[1],lon:coords[0],
-            sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,source:"Open Waters AIS",positionAt:p.position_at});
+            sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,eta:p.eta,source:"Open Waters AIS",positionAt:p.position_at});
         }
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("openwaters", e); }
     });
@@ -661,7 +662,7 @@ async function loadShips(signal){
         for(const s of Array.isArray(data)?data:[]){
           addShip(found,{mmsi:s.mmsi,name:s.name,type:s.type,vesselType:s.vesselType,lat:s.latitude,lon:s.longitude,
             sog:s.speedOverGround,cog:s.courseOverGround,heading:s.heading,destination:s.destination,
-            imo:s.imoNumber,callSign:s.callSign,source:"facha.dev AIS",positionAt:s.timestamp});
+            imo:s.imoNumber,callSign:s.callSign,eta:s.eta,source:"facha.dev AIS",positionAt:s.timestamp});
         }
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("facha", e); }
     });
@@ -680,7 +681,7 @@ async function loadShips(signal){
       for(const f of loc.features||[]){
         const p=f.properties||{}, m=byMmsi.get(String(p.mmsi))||{}, coords=f.geometry?.coordinates||[];
         addShip(found,{mmsi:p.mmsi,name:m.name,type:m.shipType,lat:coords[1],lon:coords[0],sog:p.sog,cog:p.cog,
-          heading:p.heading,destination:m.destination,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
+          heading:p.heading,destination:m.destination,eta:m.eta,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
       }
     }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("digitraffic", e); }
   }
@@ -1213,7 +1214,7 @@ function setMode(next, refreshNow=true){
   $("#flightGroup").hidden = mode !== "voli";
   $("#shipGroup").hidden = mode !== "navi";
   $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : "Cerca MSC o MMSI…";
-  $("#detail").hidden = true; selected = null; selectedRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers();
+  $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers();
   updateHidden(); renderMarkers(true);
   if(refreshNow && !paused) scheduleRefresh(0);
 }
@@ -1259,7 +1260,7 @@ $("#refreshBtn").onclick = async ()=>{
     manualRefreshing = false;
   }
 };
-$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
+$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; selectedShipRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
 function setStatus(text){ if(gesturing) return; /* niente testo/contatore che cambia durante pan/pinch */ $("#status").textContent=text; }
 function distanceText(lat,lon){
   if(!userLatLng) return "";
@@ -1570,6 +1571,12 @@ function chooseRoute(candidates,a){
 /* A ogni ridisegno mezzi: se l'aereo selezionato si è mosso (nuovo dato
    ADS-B), la rotta si ridisegna subito con la stessa posizione dell'icona. */
 function syncSelectedRoute(){
+  if(mode==="navi" && selectedShipRoute){
+    const s=ships.get(selectedShipRoute.mmsi);
+    if(!s || (s.lat===selectedShipRoute.lat && s.lon===selectedShipRoute.lon)) return;
+    renderShipRoute(s); /* curva e ETA seguono la nave, stesso dato dell'icona */
+    return;
+  }
   if(!selectedRoute || mode!=="voli") return;
   const a=flights.get(selectedRoute.hex);
   if(!a || (a.lat===selectedRoute.lat && a.lon===selectedRoute.lon)) return;
@@ -1590,7 +1597,7 @@ async function showFlight(a){
      scrivere (prima risposte async vecchie e innerHTML+= potevano
      lasciare testo sdoppiato/ghost della selezione precedente). */
   const token=++detailToken;
-  selected={kind:"flight",id:a.hex}; selectedRoute=null; detailOpenSince=Date.now();
+  selected={kind:"flight",id:a.hex}; selectedRoute=null; selectedShipRoute=null; detailOpenSince=Date.now();
   routeLayer.clearLayers();
   const name=(a.flight||a.r||a.hex||"Volo").trim();
   const body=$("#detailBody");
@@ -1601,6 +1608,12 @@ async function showFlight(a){
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
     ${distanceText(a.lat,a.lon)}<p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>`;
   $("#detail").hidden=false;
+  if(a.category==="militari"){
+    /* Militari: niente errore e niente ricerca rotta (richiesta Matteo
+       2026-12-29): è normale che origine/destinazione non siano note. */
+    $("#routeInfo").innerHTML=`<span class="route route-muted">Rotta non disponibile</span><br><small>Per gli aerei militari origine e destinazione non sono pubbliche: non è possibile sapere che rotta abbia.</small>`;
+    return;
+  }
   if(!/^[A-Z]{3}[0-9]/.test(name)){
     $("#routeInfo").textContent="Rotta non disponibile: codice volo non di linea.";
     return;
@@ -1624,17 +1637,285 @@ async function showFlight(a){
       $("#routeInfo").textContent="Rotta non disponibile al momento.";
   }
 }
+/* ---------- Rotta navi dalla destinazione AIS dichiarata ----------
+   A differenza degli aerei, le navi TRASMETTONO la destinazione via
+   AIS (campo testuale libero, max 20 caratteri): spesso un codice
+   UN/LOCODE (ITGOA, NLRTM, FRMRS), spesso il nome del porto
+   (ROTTERDAM, GENOVA), a volte sporco o inutile (UNKNOWN, LAST
+   UPDATE TIME, FISHING GROUNDS, "ROTTERDAM 3E PETROHA"). Campione
+   dal vivo 2026-12-29 sera (Open Waters, 5 box, 6.843 navi):
+   destinazioni più frequenti ROTTERDAM/AMSTERDAM/NLRTM/ANTWERPEN/
+   BEANR/ITGOA/GENOVA/MALTA/JEBEL ALI, con varianti con spazio
+   ("NL RTM", "IT GOA") e suffissi di banchina.
+   Risoluzione locale, niente API: dataset leggero dei porti
+   principali (LOCODE, nome, coordinate, alias) incorporato qui
+   sotto. Un geocoder gratuito è stato scartato con evidenza:
+   Nominatim (CORS *) per "Port of Genoa" rispondeva un negozio in
+   Pennsylvania — troppo inaffidabile per nomi porto ambigui.
+   Se la destinazione si risolve: curva liscia tratteggiata dalla
+   nave al porto, dichiarata come STIMA verso la destinazione
+   dichiarata (il percorso reale segue canali/rotte e soste).
+   Se non si risolve o è sporca: "Destinazione non disponibile",
+   senza inventare nulla. */
+const PORTS_DATA = `
+ITGOA|Genova|44.41,8.93|GENOA;ITSPE|La Spezia|44.10,9.82;ITLIV|Livorno|43.55,10.30|LEGHORN;
+ITCVV|Civitavecchia|42.09,11.79;ITNAP|Napoli|40.84,14.26|NAPLES;ITSAL|Salerno|40.68,14.75;
+ITBRI|Brindisi|40.65,17.95;ITBAR|Bari|41.13,16.87;ITTAR|Taranto|40.47,17.22;
+ITCTA|Catania|37.50,15.09;ITPMO|Palermo|38.12,13.36;ITMES|Messina|38.19,15.56;
+ITAUG|Augusta|37.23,15.22;ITCAG|Cagliari|39.21,9.11;ITOLB|Olbia|40.92,9.50;
+ITPSR|Porto Torres|40.84,8.40;ITANC|Ancona|43.62,13.51;ITVCE|Venezia|45.44,12.32|VENICE;
+ITRAV|Ravenna|44.42,12.28;ITTRS|Trieste|45.65,13.77;ITGIO|Gioia Tauro|38.45,15.90;
+ITSVN|Savona|44.31,8.49;ITIMP|Imperia|43.89,8.03;ITPIO|Piombino|42.93,10.54;
+ITGAE|Gaeta|41.21,13.57;ITMLZ|Milazzo|38.22,15.24;ITPES|Pescara|42.47,14.22;
+ITCRO|Crotone|39.08,17.13;ITGEL|Gela|37.06,14.25;ITPRI|Priolo|37.15,15.18;
+ITREG|Reggio Calabria|38.12,15.65;ITLMP|Lampedusa|35.50,12.60;ITMAR|Marina di Carrara|44.03,10.05;
+FRMRS|Marsiglia|43.30,5.37|MARSEILLE;FRFOS|Fos-sur-Mer|43.44,4.86|FOS;FRLEH|Le Havre|49.48,0.12;
+FRDKK|Dunkerque|51.05,2.38|DUNKIRK;FRNTE|Nantes|47.28,-1.55;FRBOR|Bordeaux|44.87,-0.55;
+FRLRT|Lorient|47.73,-3.37;FRBES|Brest|48.38,-4.49;FRURO|Rouen|49.44,1.09;
+FRSET|Sète|43.40,3.69|SETE;FRTLN|Tolone|43.12,5.93|TOULON;FRNCE|Nizza|43.70,7.28|NICE;
+FRBIA|Bastia|42.70,9.45;FRAJA|Ajaccio|41.92,8.74;|Antibes|43.58,7.13;
+ESBCN|Barcellona|41.35,2.17|BARCELONA;ESVLC|Valencia|39.45,-0.32;ESALG|Algeciras|36.13,-5.43;
+ESBIO|Bilbao|43.35,-3.03;ESVGO|Vigo|42.24,-8.73;ESLPA|Las Palmas|28.13,-15.42;
+ESSCT|Santa Cruz de Tenerife|28.47,-16.24|TENERIFE;ESPMI|Palma di Maiorca|39.56,2.64|PALMA DE MALLORCA,PALMA;
+ESIBZ|Ibiza|38.91,1.44;ESAGP|Malaga|36.72,-4.42;ESCAR|Cartagena|37.58,-0.98;
+ESALC|Alicante|38.33,-0.48;ESTAR|Tarragona|41.10,1.24;ESGIJ|Gijon|43.56,-5.69;
+ESSDR|Santander|43.46,-3.80;ESHUV|Huelva|37.20,-6.95;ESCAD|Cadice|36.53,-6.28|CADIZ;
+ESFER|Ferrol|43.47,-8.24;ESALM|Almeria|36.83,-2.46;ESCAS|Castellon|39.97,0.02;
+ESSAG|Sagunto|39.65,-0.22;ESCEU|Ceuta|35.89,-5.32;PTLIS|Lisbona|38.70,-9.14|LISBON,LISBOA;
+PTLEI|Leixoes (Porto)|41.18,-8.70|LEIXOES,PORTO,OPORTO;PTSIE|Sines|37.95,-8.87;
+PTSET|Setubal|38.52,-8.89;PTFNC|Funchal|32.64,-16.91|MADEIRA;PTFAO|Faro|37.01,-7.93;
+GBFXT|Felixstowe|51.95,1.31;GBLGP|London Gateway|51.50,0.48|LONDON,LONDRA;
+GBSOU|Southampton|50.90,-1.40;GBLIV|Liverpool|53.45,-3.02;GBIMM|Immingham|53.63,-0.19;
+GBHUL|Hull|53.74,-0.28;GBTEE|Teesport|54.61,-1.15;GBABD|Aberdeen|57.14,-2.08;
+GBLEI|Leith (Edimburgo)|55.98,-3.17|LEITH,EDINBURGH;GBGLW|Glasgow|55.87,-4.30;
+GBBEL|Belfast|54.61,-5.92;GBDOV|Dover|51.12,1.32;GBPME|Portsmouth|50.80,-1.10;
+GBPLM|Plymouth|50.37,-4.18;GBFAL|Falmouth|50.15,-5.06;GBMIL|Milford Haven|51.71,-5.04;
+GBCWL|Cardiff|51.45,-3.16;GBAVO|Bristol|51.50,-2.72|AVONMOUTH;GBGRG|Grangemouth|56.02,-3.70;
+IEDUB|Dublino|53.35,-6.22|DUBLIN;IECOR|Cork|51.85,-8.30;IEROS|Rosslare|52.25,-6.33;
+NLRTM|Rotterdam|51.95,4.14;NLAMS|Amsterdam|52.40,4.85;NLIJM|IJmuiden|52.46,4.60;
+NLVLI|Vlissingen|51.44,3.60|FLUSHING;NLDOR|Dordrecht|51.81,4.67;|Moerdijk|51.68,4.58;
+NLTER|Terneuzen|51.34,3.83;NLSCH|Scheveningen|52.10,4.27;NLHAR|Harlingen|53.17,5.42;
+NLDEL|Delfzijl|53.33,6.93;NLEEM|Eemshaven|53.45,6.83;BEANR|Anversa|51.26,4.40|ANTWERPEN,ANTWERP;
+BEZEE|Zeebrugge|51.34,3.20;BEGNE|Gent|51.12,3.72|GHENT;BEOST|Ostenda|51.23,2.92|OOSTENDE,OSTEND;
+DEHAM|Amburgo|53.54,9.98|HAMBURG;DEBRV|Bremerhaven|53.57,8.55;DEBRE|Brema|53.12,8.72|BREMEN;
+DEWVN|Wilhelmshaven|53.52,8.14;DERST|Rostock|54.15,12.10;DELBC|Lubecca|53.87,10.69|LUBECK;
+DEKEL|Kiel|54.33,10.15;DEDUI|Duisburg|51.45,6.73;DECGN|Colonia|50.93,6.97|KOLN,COLOGNE;
+DEEME|Emden|53.35,7.20;DECUX|Cuxhaven|53.87,8.70;DKCPH|Copenaghen|55.70,12.60|COPENHAGEN,KOBENHAVN;
+DKAAR|Aarhus|56.15,10.22;DKESB|Esbjerg|55.47,8.43;DKALB|Aalborg|57.05,9.92;
+SESTO|Stoccolma|59.33,18.07|STOCKHOLM;SEGOT|Göteborg|57.70,11.95|GOTHENBURG,GOTEBORG;
+SEMMA|Malmö|55.62,13.00|MALMO;SEHEL|Helsingborg|56.03,12.70;SETRE|Trelleborg|55.37,13.15;
+SENRK|Norrköping|58.62,16.19|NORRKOPING;SEGAV|Gävle|60.69,17.15|GAVLE;SELUL|Luleå|65.54,22.17|LULEA;
+NOOSL|Oslo|59.90,10.75;NOBGO|Bergen|60.40,5.30;NOSVG|Stavanger|58.97,5.73;
+NOTOS|Tromsø|69.65,18.96|TROMSO;NOTRD|Trondheim|63.44,10.40;NOKRS|Kristiansand|58.15,8.00;
+FIHEL|Helsinki|60.16,24.94;FITKU|Turku|60.43,22.22;FIKTK|Kotka|60.47,26.95;
+FIOUL|Oulu|65.01,25.42;FIVAA|Vaasa|63.08,21.56;FIPOR|Pori|61.59,21.48;FIRAU|Rauma|61.13,21.48;
+EETLL|Tallinn|59.45,24.76;LVRIX|Riga|56.95,24.10;LTVNT|Ventspils|57.40,21.56;
+LTLPJ|Liepaja|56.53,21.02;LTKLJ|Klaipeda|55.70,21.13;PLGDN|Danzica|54.41,18.66|GDANSK;
+PLGDY|Gdynia|54.53,18.55;PLSZZ|Stettino|53.43,14.60|SZCZECIN;PLSWI|Swinoujscie|53.91,14.27;
+GRPIR|Pireo (Atene)|37.94,23.64|PIRAEUS,ATHENS,ATENE;GRSKG|Salonicco|40.63,22.93|THESSALONIKI;
+GRHER|Heraklion|35.34,25.18|IRAKLIO;GRPAT|Patrasso|38.25,21.73|PATRAS;GRRHO|Rodi|36.45,28.23|RHODES;
+GRCFU|Corfù|39.63,19.91|CORFU;CYLMS|Limassol|34.67,33.04;CYLCA|Larnaca|34.92,33.63;
+MTMLA|Malta (Valletta)|35.90,14.51|MALTA,VALLETTA;TRIST|Istanbul|41.01,28.97;
+TRIZM|Smirne|38.43,27.14|IZMIR;TRMER|Mersin|36.80,34.63;TRANT|Antalya|36.83,30.80;
+TRALI|Aliaga|38.80,26.97;TRGEM|Gemlik|40.43,29.16;TRISK|Iskenderun|36.59,36.17;
+TRSAM|Samsun|41.30,36.34;TRTRA|Trabzon|41.00,39.72;HRRIJ|Fiume|44.33,14.44|RIJEKA;
+HRSPU|Spalato|43.51,16.44|SPLIT;HRDBV|Dubrovnik|42.65,18.09;HRPLE|Ploce|43.05,17.43;
+HRZAD|Zara|44.12,15.23|ZADAR;SIKOP|Capodistria|45.55,13.73|KOPER;MEBAR|Bar|42.10,19.08;
+ALDRZ|Durazzo|41.31,19.45|DURRES;ALVLO|Valona|40.45,19.49|VLORE;BGVAR|Varna|43.20,27.92;
+BGBOJ|Burgas|42.49,27.48;ROCND|Costanza|44.17,28.65|CONSTANTA;UAODS|Odessa|46.49,30.74|ODESA;
+RUINO|Novorossiysk|44.72,37.78;RULED|San Pietroburgo|59.88,30.22|ST PETERSBURG,SAINT PETERSBURG;
+RUMMK|Murmansk|68.97,33.05;GEBAT|Batumi|41.65,41.65;GEPTI|Poti|42.15,41.67;
+ILHFA|Haifa|32.82,34.99;ILASH|Ashdod|31.83,34.65;LBBEY|Beirut|33.90,35.52;
+SYLTK|Latakia|35.53,35.78;EGPSD|Port Said|31.26,32.30;EGALY|Alessandria|31.20,29.90|ALEXANDRIA;
+EGSUZ|Suez|29.97,32.55;EGDAM|Damietta|31.42,31.75;JOQJ|Aqaba|29.53,35.00;
+SAJED|Gedda|21.48,39.17|JEDDAH;SADMM|Dammam|26.43,50.10;SAJUB|Jubail|27.05,49.65;
+SAYNB|Yanbu|24.08,38.06;AEDXB|Jebel Ali (Dubai)|25.01,55.06|JEBEL ALI,DUBAI;
+AEKHL|Khalifa Port|24.80,54.65|KHALIFA PORT,ABU DHABI;AESHJ|Sharjah|25.35,55.38;
+AEFJR|Fujairah|25.12,56.36;QAHMD|Hamad (Doha)|25.28,51.60|DOHA,HAMAD;
+KWKWI|Kuwait (Shuwaikh)|29.35,47.93|KUWAIT,SHUWAIKH;BHKBS|Bahrain|26.20,50.61|BAHRAIN;
+OMMCT|Muscat|23.63,58.57;OMSLL|Salalah|16.94,54.00;OMSOH|Sohar|24.50,56.63;
+YEADE|Aden|12.79,44.98;IRBND|Bandar Abbas|27.13,56.21;IQBSR|Umm Qasr|30.03,47.93|UMM QASR,BASRA;
+PKKHI|Karachi|24.84,67.00;PKQCT|Port Qasim|24.77,67.35;INBOM|Mumbai|18.94,72.94|BOMBAY;
+INNSA|Nhava Sheva|18.95,72.95;INMAA|Chennai|13.10,80.30|MADRAS;INCCU|Kolkata|22.55,88.30|CALCUTTA;
+INVTZ|Visakhapatnam|17.69,83.28;INCOK|Kochi|9.97,76.27|COCHIN;INMUN|Mundra|22.74,69.70;
+LKCMB|Colombo|6.95,79.85;BDCGP|Chattogram|22.27,91.83|CHITTAGONG;MMRGN|Yangon|16.77,96.17|RANGOON;
+THLCH|Laem Chabang|13.08,100.88;THBKK|Bangkok|13.62,100.62;VNHPH|Haiphong|20.86,106.68;
+VNSGN|Ho Chi Minh|10.77,106.75|SAIGON;VNDAD|Da Nang|16.12,108.22;VNCMT|Cai Mep|10.55,107.03;
+MYPKG|Port Klang|3.00,101.39|KLANG;MYTPP|Tanjung Pelepas|1.36,103.55;MYPEN|Penang|5.42,100.35;
+SGSIN|Singapore|1.26,103.82|SG SIN;IDJKT|Jakarta| -6.10,106.88|TANJUNG PRIOK;
+IDSUB|Surabaya|-7.20,112.72;IDBLW|Belawan|3.78,98.69;IDMKS|Makassar|-5.13,119.41;
+PHMNL|Manila|14.60,121.00;PHCEB|Cebu|10.31,123.90;PHDVO|Davao|7.07,125.61;
+HKHKG|Hong Kong|22.32,114.16;TWKHH|Kaohsiung|22.62,120.28;TWKEL|Keelung|25.15,121.75;
+TWTXG|Taichung|24.29,120.52;CNSHA|Shanghai|31.23,121.50;CNNGB|Ningbo|29.87,121.55;
+CNSZX|Shenzhen|22.55,114.08;CNCAN|Guangzhou|23.08,113.50|CANTON;CNTAO|Qingdao|36.08,120.32;
+CNTSN|Tianjin|38.98,117.78;CNDLC|Dalian|38.93,121.65;CNXMN|Xiamen|24.48,118.07;
+CNFOC|Fuzhou|26.03,119.45;CNNKG|Nanjing|32.12,118.72;CNWUH|Wuhan|30.62,114.28;
+CNCKG|Chongqing|29.58,106.58;KRPUS|Busan|35.08,129.04|PUSAN;KRINC|Incheon|37.45,126.60;
+KRKAN|Gwangyang|34.90,127.70;KRUSN|Ulsan|35.50,129.38;JPTYO|Tokyo|35.62,139.77;
+JPYOK|Yokohama|35.45,139.65;JPNGO|Nagoya|35.08,136.88;JPUKB|Kobe|34.68,135.22;
+JPOSA|Osaka|34.65,135.43;JPHKT|Hakata (Fukuoka)|33.61,130.40|HAKATA,FUKUOKA;
+JPMOJ|Moji|33.95,130.96;AUSYD|Sydney|-33.86,151.21;AUMEL|Melbourne|-37.82,144.92;
+AUBNE|Brisbane|-27.38,153.17;AUFRE|Fremantle (Perth)|-32.05,115.75|FREMANTLE,PERTH;
+AUADL|Adelaide|-34.84,138.50;AUHBA|Hobart|-42.88,147.33;AUDRW|Darwin|-12.47,130.85;
+AUPHE|Port Hedland|-20.31,118.58;AUDAM|Dampier|-20.66,116.71;AUNCL|Newcastle|-32.93,151.78;
+AUPKL|Port Kembla|-34.47,150.90;AUGLT|Gladstone|-23.83,151.25;NZAKL|Auckland|-36.84,174.78;
+NZWLG|Wellington|-41.28,174.78;NZLYT|Lyttelton (Christchurch)|-43.60,172.72|LYTTELTON,CHRISTCHURCH;
+NZTRG|Tauranga|-37.63,176.18;FJSUV|Suva|-18.13,178.42;PGPOM|Port Moresby|-9.48,147.15;
+USNYC|New York|40.68,-74.02;USBAL|Baltimore|39.27,-76.58;USPHL|Philadelphia|39.89,-75.14;
+USORF|Norfolk|36.90,-76.33;USCHS|Charleston|32.78,-79.93;USSAV|Savannah|32.08,-81.15;
+USJAX|Jacksonville|30.40,-81.63;USMIA|Miami|25.77,-80.19;USPEF|Port Everglades|26.09,-80.12;
+USTPA|Tampa|27.95,-82.45;USMSY|New Orleans|29.95,-90.07;USHOU|Houston|29.75,-95.28;
+USGLS|Galveston|29.31,-94.79;USMOB|Mobile|30.65,-88.05;USLAX|Los Angeles|33.73,-118.26;
+USLGB|Long Beach|33.75,-118.21;USOAK|Oakland|37.80,-122.32;USSFO|San Francisco|37.81,-122.47;
+USSEA|Seattle|47.60,-122.35;USTIW|Tacoma|47.28,-122.41;USPDX|Portland (Oregon)|45.58,-122.68|PORTLAND OR;
+USANC|Anchorage|61.24,-149.89;USHNL|Honolulu|21.31,-157.87;USSDG|San Diego|32.72,-117.18;
+USBOS|Boston|42.35,-71.05;USCRP|Corpus Christi|27.82,-97.40;USCHI|Chicago|41.72,-87.53;
+USDET|Detroit|42.30,-83.10;USDLH|Duluth|46.77,-92.10;CAVAN|Vancouver|49.29,-123.11;
+CAPRR|Prince Rupert|54.32,-130.32;CAMTR|Montreal|45.55,-73.52;CAHAL|Halifax|44.65,-63.57;
+CAQUE|Quebec|46.82,-71.20;CATOR|Toronto|43.63,-79.39;CASJB|Saint John|45.27,-66.06;
+MXVER|Veracruz|19.20,-96.13;MXATM|Altamira|22.39,-97.93;MXTAM|Tampico|22.22,-97.85;
+MXZLO|Manzanillo|19.05,-104.32;MXLZC|Lazaro Cardenas|17.93,-102.20;MXENS|Ensenada|31.86,-116.62;
+MXMZT|Mazatlan|23.20,-106.42;MXACA|Acapulco|16.85,-99.90;MXCOA|Coatzacoalcos|18.15,-94.42;
+PABLB|Balboa (Panama)|8.95,-79.57|BALBOA,PANAMA;PACHA|Cristobal (Colon)|9.35,-79.90|CRISTOBAL,COLON;
+CRLIO|Puerto Limon|10.00,-83.03|LIMON;CRCAL|Caldera|9.92,-84.72;HNPCR|Puerto Cortes|15.85,-87.95;
+CUHAV|L'Avana|23.13,-82.35|HAVANA,LA HABANA;DOCAU|Caucedo (Santo Domingo)|18.42,-69.63|CAUCEDO,SANTO DOMINGO;
+PRSJU|San Juan|18.46,-66.10;JMKIN|Kingston|17.98,-76.79;BSFPO|Freeport|26.54,-78.70;
+BSNAS|Nassau|25.08,-77.35;TTPTS|Port of Spain|10.65,-61.52;COCTG|Cartagena (Colombia)|10.40,-75.53;
+COBAQ|Barranquilla|11.03,-74.80;COSMR|Santa Marta|11.25,-74.22;COBUN|Buenaventura|3.89,-77.07;
+ECGYE|Guayaquil|-2.28,-79.91;ECMAN|Manta|-0.95,-80.72;PECLL|Callao (Lima)|-12.05,-77.15|CALLAO,LIMA;
+PEPAI|Paita|-5.08,-81.12;PEMTR|Matarani|-17.00,-72.10;CLVAP|Valparaiso|-33.03,-71.63;
+CLSAI|San Antonio (Cile)|-33.59,-71.61;CLARI|Arica|-18.48,-70.32;CLIQQ|Iquique|-20.22,-70.15;
+CLANF|Antofagasta|-23.65,-70.40;CLSVE|San Vicente|-36.73,-73.15;CLPMC|Puerto Montt|-41.48,-72.95;
+ARBUE|Buenos Aires|-34.60,-58.37;ARLPG|La Plata|-34.83,-57.90;ARROS|Rosario|-32.95,-60.63;
+ARBHI|Bahia Blanca|-38.78,-62.27;ARMDP|Mar del Plata|-38.03,-57.53;ARPMY|Puerto Madryn|-42.77,-65.03;
+ARUSH|Ushuaia|-54.81,-68.30;UYMVD|Montevideo|-34.90,-56.20;BRSSZ|Santos|-23.98,-46.30;
+BRRIO|Rio de Janeiro|-22.90,-43.18|RIO DE JANEIRO;BRPNG|Paranagua|-25.50,-48.52;
+BRITJ|Itajai|-26.91,-48.66;BRRIG|Rio Grande|-32.03,-52.10;BRVIX|Vitoria|-20.32,-40.28;
+BRSSA|Salvador|-12.97,-38.51;BRREC|Recife|-8.05,-34.87;BRSUA|Suape|-8.40,-34.97;
+BRFOR|Fortaleza|-3.72,-38.48;BRBEL|Belem|-1.45,-48.50;BRMAO|Manaus|-3.13,-60.02;
+BRNAT|Natal|-5.77,-35.20;BRMCZ|Maceio|-9.67,-35.72;ZADUR|Durban|-29.87,31.05;
+ZACPT|Città del Capo|-33.91,18.42|CAPE TOWN;ZAPLZ|Gqeberha|-33.96,25.63|PORT ELIZABETH;
+ZARCB|Richards Bay|-28.80,32.08;MZMPM|Maputo|-25.97,32.57;MZBEW|Beira|-19.82,34.88;
+TZDAR|Dar es Salaam|-6.82,39.28;KEMBA|Mombasa|-4.06,39.67;DJJIB|Gibuti|11.60,43.13|DJIBOUTI;
+SDPSD|Port Sudan|19.61,37.22;NGLOS|Lagos|6.45,3.37|LAGOS,APAPA;NGONN|Onne|4.72,7.15;
+GHTEM|Tema|5.63,-0.02;GHTKD|Takoradi|4.89,-1.75;CIABJ|Abidjan|5.30,-4.02;
+SNDKR|Dakar|14.68,-17.43;GNCKY|Conakry|9.51,-13.71;SLFNA|Freetown|8.49,-13.23;
+LRMON|Monrovia|6.35,-10.80;CMDLA|Douala|4.05,9.68;CGPNR|Pointe-Noire|-4.79,11.85;
+AOLAD|Luanda|-8.81,13.23;NAWVB|Walvis Bay|-22.95,14.50;MACAS|Casablanca|33.60,-7.62;
+MATNG|Tangeri Med|35.89,-5.50|TANGIER,TANGERI;MAAGA|Agadir|30.42,-9.62;
+DZALG|Algeri|36.77,3.06|ALGIERS;DZBEJ|Bejaia|36.75,5.08;DZORN|Orano|35.72,-0.65|ORAN;
+DZSKI|Skikda|36.88,6.90;DZAAE|Annaba|36.90,7.77;TNTUN|Tunisi|36.80,10.20|TUNIS;
+TNSFA|Sfax|34.73,10.77;TNBIZ|Biserta|37.27,9.87|BIZERTE;LYTIP|Tripoli|32.90,13.20;
+LYBEN|Bengasi|32.12,20.07|BENGHAZI;LYMIS|Misurata|32.38,15.09|MISURATA;
+MGTMM|Toamasina|-18.15,49.42;MUPLO|Port Louis|-20.16,57.50;SOMGQ|Mogadiscio|2.03,45.34|MOGADISHU`;
+const normPortText=s=>String(s??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+  .toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
+const portByLocode=new Map(), portNames=[];
+for(const row of PORTS_DATA.split(";")){
+  const [locode,name,coords,aliases]=row.split("|").map(x=>(x||"").trim());
+  if(!name||!coords) continue;
+  const [lat,lon]=coords.split(",").map(Number);
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)) continue;
+  const port={locode,name,lat,lon};
+  if(locode) portByLocode.set(locode,port);
+  for(const key of [name,...(aliases?aliases.split(","):[])])
+    portNames.push({key:normPortText(key),port});
+}
+portNames.sort((a,b)=>b.key.length-a.key.length); /* match più lungo vince */
+const AIS_DEST_JUNK=new Set(["UNKNOWN","LAST UPDATE TIME","HARBOUR TOWAGE","FISHING GROUNDS",
+  "FISHING","TOWAGE","AT SEA","OPEN SEA","ORDERS","AWAITING ORDERS","FOR ORDERS",
+  "NOT AVAILABLE","NA","N A","NONE","XXX","DMC","PILOT","ANCHORAGE","AT ANCHOR",
+  "DRIFTING","SAILING","CRUISING","LOCAL","COASTAL","OFFSHORE","SURVEY","DREDGING",
+  "BUNKERS","PROVISIONS","REPAIRS","DRYDOCK","SHIPYARD","TBN","TBA","TBD","VARIOUS",
+  "MEDITERRANEAN","BALTIC","NORTH SEA","EUROPE","WORLD","HOME PORT","TUG","RESCUE"]);
+function resolveDestination(raw){
+  const declared=String(raw??"").replace(/@+\s*$/,"").trim();
+  const clean=normPortText(declared);
+  if(!clean||/^\d+$/.test(clean)||AIS_DEST_JUNK.has(clean)) return null;
+  if([...AIS_DEST_JUNK].some(j=>(j.includes(" ")||j.length>=6)&&clean.startsWith(j+" "))) return null;
+  /* Codice UN/LOCODE, anche con spazio ("NL RTM", "IT GOA") o seguito
+     da altro testo: i primi 5 caratteri compatti. */
+  const compact=clean.replace(/ /g,"");
+  if(/^[A-Z]{2}[A-Z0-9]{3}/.test(compact)){
+    const port=portByLocode.get(compact.slice(0,5));
+    if(port) return {port,declared};
+  }
+  /* Nome porto: esatto, con suffisso banchina ("ROTTERDAM 3E PETROHA",
+     "ANTWERPEN KANAALDOK") o contenuto ("DMC DUBAI"); vince il nome
+     più lungo, minimo 4 caratteri per non indovinare. */
+  const variants=[clean, clean.replace(/^(PORT OF|PORTO DI|PORTO)\s+/,"").replace(/\s+PORT$/,"")];
+  for(const v of variants){
+    for(const {key,port} of portNames){
+      if(key.length<4) continue;
+      if(v===key||v.startsWith(key+" ")||(" "+v+" ").includes(" "+key+" "))
+        return {port,declared};
+    }
+  }
+  return null;
+}
+/* ETA dichiarata via AIS (formato "MM-DD HH:MM", senza anno): mostrata
+   solo se futura e recente, altrimenti è quasi certamente vecchia. */
+function declaredEtaText(eta){
+  const m=String(eta??"").match(/^(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})/);
+  if(!m) return "";
+  const now=new Date();
+  let d=new Date(now.getFullYear(),+m[1]-1,+m[2],+m[3],+m[4]);
+  if(d-now < -180*86400000) d=new Date(now.getFullYear()+1,+m[1]-1,+m[2],+m[3],+m[4]);
+  const diff=d-now;
+  if(diff < -12*3600000 || diff > 45*86400000) return "";
+  return ` · ETA dichiarata <strong>${d.toLocaleDateString("it-IT",{day:"numeric",month:"short"})} ${d.toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</strong>`;
+}
+function drawShipRoute(s,port){
+  routeLayer.clearLayers();
+  const shift=360*Math.round((map.getCenter().lng-(s.lon+port.lon)/2)/360);
+  const pts=greatCirclePoints(s.lat,s.lon+shift,port.lat,port.lon+shift);
+  L.polyline(pts,{renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.85,dashArray:"6 7"}).addTo(routeLayer);
+  L.circleMarker([port.lat,port.lon+shift],{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(routeLayer);
+}
+function renderShipRoute(s){
+  const el=$("#shipRouteInfo"); if(!el) return null;
+  const res=resolveDestination(s.destination);
+  const distKm=res?angKm(s.lat,s.lon,res.port.lat,res.port.lon):NaN;
+  if(!res||distKm>20000){ /* non risolvibile, sporca o incoerente: non inventare */
+    routeLayer.clearLayers(); selectedShipRoute=null;
+    el.innerHTML=s.category==="militari"
+      ? `<span class="route route-muted">Rotta non disponibile</span><br><small>Per le navi militari la destinazione non è pubblica: non è possibile sapere che rotta abbia.</small>`
+      : `<span class="route route-muted">Destinazione non disponibile</span><br><small>La nave non dichiara una destinazione riconoscibile via AIS.</small>`;
+    return null;
+  }
+  const {port,declared}=res;
+  selectedShipRoute={mmsi:String(s.mmsi),port,lat:s.lat,lon:s.lon};
+  const sog=Number(s.sog);
+  let etaText="";
+  if(distKm>=15 && Number.isFinite(sog) && sog>=2){
+    const hours=distKm/(sog*1.852);
+    const eta=hours<1?"meno di 1 h":hours<48?`circa ${Math.round(hours)} h`:`circa ${(hours/24).toFixed(1).replace(".",",")} giorni`;
+    etaText=` · arrivo stimato <strong>${eta}</strong> a velocità attuale`;
+  }
+  if(distKm<15){
+    routeLayer.clearLayers();
+    L.circleMarker([port.lat,port.lon],{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(routeLayer);
+    el.innerHTML=`<span class="route">→ ${esc(port.name)}${port.locode?` (${esc(port.locode)})`:""}</span><br>
+      Destinazione dichiarata via AIS: <strong>${esc(declared)}</strong> · già in zona porto (${Math.round(distKm)} km)${declaredEtaText(s.eta)}`;
+    return port;
+  }
+  drawShipRoute(s,port);
+  el.innerHTML=`<span class="route">→ ${esc(port.name)}${port.locode?` (${esc(port.locode)})`:""}</span><br>
+    Destinazione dichiarata via AIS: <strong>${esc(declared)}</strong> · distanza in linea retta <strong>${Math.round(distKm).toLocaleString("it-IT")} km</strong>${etaText}${declaredEtaText(s.eta)}
+    <br><small>Curva stimata verso il porto dichiarato: non è il percorso reale (canali, rotte obbligate e soste lo allungano).</small>`;
+  return port;
+}
 function showShip(s){
   detailToken++;
-  selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; detailOpenSince=Date.now();
+  selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; selectedShipRoute=null; detailOpenSince=Date.now();
   routeLayer.clearLayers();
   $("#detailBody").innerHTML=`<h2>${icon("ship","ic-detail ship")}${esc(s.name||("MMSI "+s.mmsi))}</h2>
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
-    · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong>
-    ${s.destination?`· Destinazione dichiarata: <strong>${esc(s.destination)}</strong>`:""}</p>
-    ${distanceText(s.lat,s.lon)}<p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>`;
+    · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong></p>
+    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>`;
   $("#detail").hidden=false;
+  renderShipRoute(s);
 }
 
 /* ---------- Refresh intelligente ---------- */
