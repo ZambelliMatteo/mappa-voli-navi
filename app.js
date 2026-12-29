@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229a";
+const BUILD = "20261229b";
 const REFRESH_MS = 15000;
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -7,9 +7,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 
 const map = L.map("map", {worldCopyJump:true, zoomControl:true, attributionControl:true}).setView([28, 12], 2);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   subdomains:"abcd", maxZoom:19,
-  attribution:'© OpenStreetMap · © CARTO · Voli airplanes.live · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
+  attribution:'© OpenStreetMap contributors · Voli airplanes.live · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
 }).addTo(map);
 map.zoomControl.setPosition("topright");
 
