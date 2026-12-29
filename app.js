@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229d";
+const BUILD = "20261229e";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -25,36 +25,61 @@ function syncLabels(){ const z=map.getZoom(); if(z>=4 && !map.hasLayer(labelsLay
 syncLabels();
 map.zoomControl.setPosition("topright");
 
-const flightLayer = L.layerGroup().addTo(map);
-const shipLayer = L.layerGroup().addTo(map);
-const weatherLayer = L.layerGroup().addTo(map);
+/* Pannelli canvas propri: meteo a zone sotto, sagome mezzi sopra.
+   Un solo canvas per layer: migliaia di sagome senza migliaia di nodi DOM. */
+map.createPane("weatherPane"); map.getPane("weatherPane").style.zIndex = 350;
+map.createPane("vehiclePane"); map.getPane("vehiclePane").style.zIndex = 460;
+map.getPane("weatherPane").style.pointerEvents = "none";
+map.getPane("vehiclePane").style.pointerEvents = "none";
 const routeLayer = L.layerGroup().addTo(map);
+
+function makeOverlay(paneName){
+  const canvas = document.createElement("canvas");
+  canvas.className = "overlay-canvas";
+  map.getPane(paneName).appendChild(canvas);
+  return {canvas, ctx:canvas.getContext("2d")};
+}
+const weatherOverlay = makeOverlay("weatherPane");
+const vehicleOverlay = makeOverlay("vehiclePane");
+const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
+function sizeOverlays(){
+  const size = map.getSize(), tl = map.containerPointToLayerPoint([0,0]);
+  for(const o of [weatherOverlay, vehicleOverlay]){
+    o.canvas.width = Math.round(size.x * DPR);
+    o.canvas.height = Math.round(size.y * DPR);
+    o.canvas.style.width = size.x + "px";
+    o.canvas.style.height = size.y + "px";
+    L.DomUtil.setPosition(o.canvas, tl);
+  }
+}
+sizeOverlays();
 
 const flightCats = {
   linea:{label:"Di linea", color:"#ffb02e"},
   cargo:{label:"Cargo", color:"#ff7a45"},
   militari:{label:"Militari", color:"#ff5c7a"},
-  altri:{label:"Altri", color:"#cbd5e1"}
+  altri:{label:"Altri", color:"#e2e8f0"}
 };
 const shipCats = {
   passeggeri:{label:"Passeggeri", color:"#38d6e8"},
   cargo:{label:"Cargo", color:"#2ee59d"},
   petroliere:{label:"Petroliere", color:"#c084fc"},
   militari:{label:"Militari", color:"#ff5c7a"},
-  altre:{label:"Altre", color:"#cbd5e1"}
+  altre:{label:"Altre", color:"#e2e8f0"}
 };
 const activeFlights = new Set(Object.keys(flightCats));
 const activeShips = new Set(Object.keys(shipCats));
 let flights = new Map(), ships = new Map();
-const flightMarkers = new Map(), shipMarkers = new Map();
 let paused = false, detailOpenSince = 0;
 let mode = "voli";
 try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi") mode = saved; }catch(e){}
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
 const weatherOn = new Set();
+let weatherData = null; /* {cols,rows,bounds,values:[{temp,rain,snow,wind}]} */
 let weatherTimer = null, refreshTimer = null, moveDebounce = null;
 let refreshGen = 0, refreshCtl = null;
+let drawnItems = []; /* {x,y,item,kind} per hit-test al tocco */
 
 /* Cache breve per URL: tornare su un'area appena vista non riscarica. */
 const fetchCache = new Map();
@@ -73,43 +98,75 @@ async function fetchJson(url, timeout=12000, signal=null, cacheMs=0){
     const data = await r.json();
     if(cacheMs){
       fetchCache.set(url, {t:Date.now(), data});
-      if(fetchCache.size > 60){ const k = fetchCache.keys().next().value; fetchCache.delete(k); }
+      if(fetchCache.size > 120){ const k = fetchCache.keys().next().value; fetchCache.delete(k); }
     }
     return data;
   } finally { clearTimeout(t); if(signal) signal.removeEventListener("abort", onAbort); }
 }
+async function inBatches(jobs, size, signal){
+  const results = [];
+  for(let i=0;i<jobs.length;i+=size){
+    if(signal && signal.aborted) throw new Error("abort");
+    results.push(...await Promise.all(jobs.slice(i,i+size).map(j=>j())));
+  }
+  return results;
+}
 
-/* ---------- Solo il pezzo di mondo visibile ---------- */
+/* ---------- Copertura dell'intera area visibile ---------- */
 function viewBounds(pad=0.08){ return map.getBounds().pad(pad); }
 function inView(lat, lon, b){ return lat >= b.getSouth() && lat <= b.getNorth() && lon >= b.getWest() && lon <= b.getEast(); }
 const hubs = [
-  [42,12],[51,10],[40,-4],[52,-1],[60,18],[41,29],[25,55],[19,73],[1,104],[35,139],
-  [31,121],[22,114],[-33,151],[-37,175],[40,-74],[34,-118],[41,-87],[29,-95],[43,-79],
-  [19,-99],[-23,-46],[-34,-58],[6,3],[-26,28],[30,31],[55,37],[64,-21],[61,-150],[21,-157]
+  [42,12],[48,9],[51,10],[40,-4],[52,-1],[48,2],[60,18],[59,10],[55,13],[50,20],[41,29],[38,24],
+  [25,55],[24,47],[19,73],[13,80],[28,77],[1,104],[13,101],[35,139],[37,127],[31,121],[22,114],
+  [-33,151],[-37,175],[-27,153],[40,-74],[34,-118],[41,-87],[29,-95],[43,-79],[49,-123],[61,-150],
+  [19,-99],[-23,-46],[-34,-58],[-12,-77],[4,-74],[6,3],[-26,28],[30,31],[33,-7],[55,37],[64,-21],
+  [21,-157],[35,-106],[39,-98],[45,-75],[26,-80],[47,-122],[37,-122],[-6,107],[3,102],[23,90]
 ];
+/* Centri di query distribuiti su TUTTA l'area visibile: griglia regolare
+   (passo ~raggio query) + hub reali, con tetto per zoom e richieste in
+   parallelo a gruppi. Così anche a vista mondiale/continentale la mappa
+   è popolata ovunque, non solo vicino a 3-4 hub. */
+function queryCenters(){
+  const z = map.getZoom(), b = viewBounds(0.1), c = map.getCenter();
+  if(z >= 8) return [[c.lat, c.lng]];
+  const cap = z<=2 ? 36 : z===3 ? 30 : z===4 ? 24 : z===5 ? 16 : z===6 ? 9 : 4;
+  const south=clamp(b.getSouth(),-72,80), north=clamp(b.getNorth(),-72,80);
+  const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
+  const hDeg = Math.max(north-south, 2), wDeg = Math.max(east-west, 2);
+  const aspect = wDeg / hDeg;
+  let rows = Math.max(1, Math.round(Math.sqrt(cap/aspect)));
+  let cols = Math.max(1, Math.round(cap/rows));
+  /* Passo minimo ~5,5° di latitudine: sotto, le query si sovrappongono. */
+  rows = clamp(rows, 1, Math.max(1, Math.ceil(hDeg/5.5)));
+  cols = clamp(cols, 1, Math.max(1, Math.ceil(wDeg/5.5)));
+  const out = [];
+  const minDist = 420000;
+  const push = (lat,lon)=>{
+    if(out.length >= cap) return;
+    if(out.every(q=>map.distance(q,[lat,lon]) > minDist)) out.push([lat,lon]);
+  };
+  /* Prima gli hub reali dentro l'area (traffico vero), poi la griglia. */
+  for(const p of hubs) if(inView(p[0],p[1],b)) push(p[0],p[1]);
+  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+    push(south + hDeg*(j+.5)/rows, west + wDeg*(i+.5)/cols);
+  if(!out.length) out.push([c.lat, c.lng]);
+  return out;
+}
+
 const ports = [
   [41.15,13.57],[44.4,8.93],[45.45,12.32],[40.84,14.25],[38.7,-9.15],[36.14,-5.35],[43.3,5.37],
   [51.95,4.14],[53.54,9.99],[54.35,18.65],[59.91,10.75],[60.16,24.94],[59.33,18.07],[55.68,12.57],
   [37.94,23.64],[41.01,28.97],[31.2,29.9],[25.27,55.3],[1.26,103.82],[22.3,114.16],[31.23,121.5],
   [35.45,139.65],[37.46,126.6],[-33.86,151.2],[40.68,-74.02],[29.76,-95.37],[33.75,-118.22],
-  [49.28,-123.12],[-23.96,-46.33],[-34.6,-58.37],[6.45,3.4],[-33.92,18.42],[19.07,72.87]
+  [49.28,-123.12],[-23.96,-46.33],[-34.6,-58.37],[6.45,3.4],[-33.92,18.42],[19.07,72.87],
+  [51.5,0.5],[48.4,-4.5],[43.6,3.9],[39.5,2.9],[35.9,14.5],[44.8,20.5],[57.7,11.9],[53.3,-6.2],
+  [25.8,-80.2],[32.8,-79.9],[42.35,-71.05],[47.6,-122.3],[19.2,-96.1],[-12.05,-77.15],[-22.9,-43.2],
+  [13.75,100.5],[10.8,106.7],[14.6,121],[34.7,135.4],[-36.85,174.8],[-31.95,115.85],[6.9,79.85]
 ];
-/* Centri di query dentro il viewport: pochi a zoom mondiale, uno solo da vicino. */
-function queryCenters(points){
-  const z = map.getZoom(), b = viewBounds(0.15), c = map.getCenter();
-  if(z >= 7) return [[c.lat, c.lng]];
-  const inside = points.filter(([lat,lon]) => inView(lat, lon, b));
-  const max = z <= 3 ? 4 : 3;
-  const sorted = inside.slice().sort((a,b2)=>map.distance(c,a)-map.distance(c,b2));
-  const out = [];
-  const minDist = z <= 3 ? 900000 : 450000;
-  for(const p of sorted){ if(out.length >= max) break; if(out.every(q=>map.distance(q,p) > minDist)) out.push(p); }
-  if(!out.length) out.push([c.lat, c.lng]);
-  return out;
-}
 const cargoPrefixes = new Set(["FDX","UPS","GTI","CLX","BOX","ABW","MPH","NCA","CKS","KAL","CAL","EVA","UAE","QTR","THY","SIA","CPA","AHK","DHK","BCS","TAY","LCO","MSR","ICL","AZG","SRR","ABX","ATN","WGN","KFS","PAC","MNB","TUP","VDA","ADB"]);
 const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","SAM","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
 const militaryTypes = new Set(["C17","C130","C30J","A400","K35R","KC35","KC10","K35E","C5M","C5","E3CF","E3TF","E6","P8","P3","EP3","RC35","U2","RQ4","MQ9","F16","F15","F18","F35","F22","EUFI","TOR","RFAL","GRIP","A10","B52","B1","B2","T38","T6","H47","H60","H64","NH90","EH10","A109","AS32","C295","C27J","CN35","AT72","P180"]);
+const heliTypes = new Set(["H47","H60","H64","NH90","EH10","A109","AS32","B06","B407","B412","EC35","EC45","H135","H145","H500","R44","R66","S76","S92","AW13","AW16","AW18","MI8","MI17","UH1","CH47","V22"]);
 function classifyFlight(a, militaryIds){
   const flight=(a.flight||"").trim().toUpperCase(), prefix=flight.slice(0,3), type=(a.t||"").toUpperCase();
   if(militaryIds.has((a.hex||"").toLowerCase()) || militaryPrefixes.has(prefix) || militaryTypes.has(type) || a.dbFlags===1) return "militari";
@@ -120,10 +177,9 @@ function classifyFlight(a, militaryIds){
 const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
 async function loadFlights(signal){
   const z = map.getZoom(), b = viewBounds(0.12);
-  const centers = queryCenters(hubs);
-  const radius = z <= 3 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 30, 250);
+  const centers = queryCenters();
+  const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
-  /* Feed militari globale solo a zoom largo; catena: diretto, poi proxy CORS. */
   if(z <= 6){
     for(const url of [
       "https://api.airplanes.live/v2/mil",
@@ -131,7 +187,7 @@ async function loadFlights(signal){
       corsProxy("corsproxy.site", "https://api.adsb.lol/v2/mil")
     ]){
       try{
-        const mil = await fetchJson(url, 9000, signal, 45000);
+        const mil = await fetchJson(url, 9000, signal, 60000);
         for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
         if(militaryIds.size) break;
       }catch(e){ if(signal.aborted) throw e; errors++; }
@@ -141,29 +197,33 @@ async function loadFlights(signal){
      1) airplanes.live diretto (CORS ok, ma 403 su alcune reti/IP);
      2) adsb.fi via corsproxy.link (200, Access-Control-Allow-Origin: *);
      3) adsb.lol via corsproxy.site (200, Access-Control-Allow-Origin: *).
-     adsb.fi/adsb.lol diretti non inviano header CORS: il browser li blocca. */
+     adsb.fi/adsb.lol diretti non inviano header CORS: il browser li blocca.
+     Raggio max fonte: 250 nm (500 nm = HTTP 400 verificato). */
   const routes = [
-    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(2)}/${lon.toFixed(2)}/${radius}`},
-    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/${radius}`)},
-    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/${radius}`)}
+    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(1)}/${lon.toFixed(1)}/${radius}`},
+    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
   ];
   for(const route of routes){
-    let routeOk = 0, routeErrors = 0;
-    for(const [lat,lon] of centers){
+    let routeOk = 0;
+    const jobs = centers.map(([lat,lon]) => async () => {
       try{
-        const data = await fetchJson(route.url(lat,lon), 11000, signal, 20000);
+        const data = await fetchJson(route.url(lat,lon), 12000, signal, 45000);
         routeOk++; ok++;
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-          if(!inView(a.lat, a.lon, b)) continue; /* solo area visibile */
-          found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label});
+          found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
         }
-      }catch(e){ if(signal.aborted) throw e; routeErrors++; errors++; }
-      if(centers.length > 1) await sleep(200);
-    }
+      }catch(e){ if(signal.aborted) throw e; errors++; }
+    });
+    await inBatches(jobs, 6, signal);
     if(found.size) break;
-    if(routeOk && !routeErrors) break; /* fonte ok, zero voli reali in quest'area */
+    if(routeOk === centers.length) break; /* fonte ok, zero voli reali */
   }
+  /* Fusione con i dati precedenti: se una query fallisce (rate-limit),
+     i mezzi già noti restano visibili invece di svuotare la mappa. */
+  const cutoff = Date.now() - 12*60*1000;
+  for(const [id,a] of flights) if(a.seenAt > cutoff && !found.has(id)) found.set(id, a);
   if(found.size || ok) flights = found;
   return {ok, errors, count:found.size};
 }
@@ -175,134 +235,381 @@ function shipCategory(type){
   if(t>=70&&t<=79) return "cargo";
   return "altre";
 }
-function addShip(found,s,b){
+function addShip(found,s){
   if(!s.mmsi||typeof s.lat!=="number"||typeof s.lon!=="number") return;
-  if(!inView(s.lat, s.lon, b)) return;
   const old=found.get(String(s.mmsi));
-  found.set(String(s.mmsi), {...old,...s, category:shipCategory(s.type)});
+  found.set(String(s.mmsi), {...old,...s, category:shipCategory(s.type), seenAt:Date.now()});
 }
 async function loadShips(signal){
   const found=new Map(); let ok=0,errors=0;
-  const z=map.getZoom(), b=viewBounds(0.1);
+  const z=map.getZoom(), b=viewBounds(0.08);
+  /* A zoom largo: box grandi centrate sui porti principali dentro
+     l'area (max 8, distribuite); zoomati: tasselli sul viewport.
+     Open Waters ha rate-limit severo (429 verificato): cache 90 s,
+     richieste a coppie e fusione con i dati precedenti. */
   const boxes=[];
-  if(z>=4){
-    /* Una sola box sul viewport (due se l'area è molto larga). */
-    const south=clamp(b.getSouth(),-80,80), north=clamp(b.getNorth(),-80,80);
-    const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
-    if(east-west>40){ const mid=(west+east)/2; boxes.push([south,west,north,mid],[south,mid,north,east]); }
-    else boxes.push([south,west,north,east]);
+  if(z<=3){
+    const inside = ports.filter(p=>inView(p[0],p[1],b));
+    const chosen=[];
+    for(const p of inside){
+      if(chosen.length>=8) break;
+      if(chosen.every(q=>map.distance(q,p)>1100000)) chosen.push(p);
+    }
+    for(const p of inside){ if(chosen.length>=8) break; if(!chosen.includes(p)) chosen.push(p); }
+    for(const [lat,lon] of chosen) boxes.push([lat-7,lon-9,lat+7,lon+9]);
+    if(!boxes.length) boxes.push([south,west,north,east]);
   } else {
-    for(const [lat,lon] of queryCenters(ports)) boxes.push([lat-3,lon-4,lat+3,lon+4]);
+    const cap = 4;
+    const aspect = Math.max(east-west,1)/Math.max(north-south,1);
+    let rows = clamp(Math.round(Math.sqrt(cap/aspect)),1,2);
+    let cols = clamp(Math.round(cap/rows),1,2);
+    for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+      boxes.push([south+(north-south)*j/rows, west+(east-west)*i/cols,
+                  south+(north-south)*(j+1)/rows, west+(east-west)*(i+1)/cols]);
   }
-  for(const box of boxes){
+  const jobs = boxes.map(box => async () => {
     try{
-      const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,11000,signal,25000);
+      const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,13000,signal,90000);
       ok++;
       for(const f of data.features||[]){
         const p=f.properties||{}, coords=f.geometry?.coordinates||[];
         addShip(found,{mmsi:p.mmsi||f.id,name:p.name,type:p.type,lat:coords[1],lon:coords[0],
-          sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,source:"Open Waters AIS",positionAt:p.position_at},b);
+          sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,source:"Open Waters AIS",positionAt:p.position_at});
       }
     }catch(e){ if(signal.aborted) throw e; errors++; }
-  }
+  });
+  await inBatches(jobs, 2, signal);
   if(found.size<10 && z>=6 && !signal.aborted){
-    for(const [lat,lon] of queryCenters(ports).slice(0,2)){
+    for(const [lat,lon] of queryCenters().slice(0,2)){
       try{
-        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat}/${lon}/30`,9000,signal,25000);
+        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,9000,signal,60000);
         ok++;
         for(const s of Array.isArray(data)?data:[]){
           addShip(found,{mmsi:s.mmsi,name:s.name,type:s.type,vesselType:s.vesselType,lat:s.latitude,lon:s.longitude,
             sog:s.speedOverGround,cog:s.courseOverGround,heading:s.heading,destination:s.destination,
-            imo:s.imoNumber,callSign:s.callSign,source:"facha.dev AIS",positionAt:s.timestamp},b);
+            imo:s.imoNumber,callSign:s.callSign,source:"facha.dev AIS",positionAt:s.timestamp});
         }
       }catch(e){ if(signal.aborted) throw e; errors++; }
     }
   }
-  /* Digitraffic scarica tutto il Baltico: solo zoomati e se l'area lo interseca. */
   if(z>=5 && b.intersects(L.latLngBounds([54,10],[66,31])) && !signal.aborted){
     try{
       const [loc,meta]=await Promise.all([
-        fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,25000),
+        fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,60000),
         fetchJson("https://meri.digitraffic.fi/api/ais/v1/vessels",11000,signal,300000)
       ]);
       const byMmsi=new Map((meta||[]).map(v=>[String(v.mmsi),v])); ok++;
       for(const f of loc.features||[]){
         const p=f.properties||{}, m=byMmsi.get(String(p.mmsi))||{}, coords=f.geometry?.coordinates||[];
         addShip(found,{mmsi:p.mmsi,name:m.name,type:m.shipType,lat:coords[1],lon:coords[0],sog:p.sog,cog:p.cog,
-          heading:p.heading,destination:m.destination,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"},b);
+          heading:p.heading,destination:m.destination,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
       }
     }catch(e){ if(signal.aborted) throw e; errors++; }
   }
+  const cutoff = Date.now() - 20*60*1000;
+  for(const [id,s] of ships) if(s.seenAt > cutoff && !found.has(id)) found.set(id, s);
   if(found.size || ok) ships = found;
   return {ok,errors,count:found.size};
 }
 
-/* ---------- Marker canvas incrementali con campionamento ---------- */
-function markerCap(){ const z=map.getZoom(); return z<=3?320 : z<=5?650 : z<=7?1100 : 1800; }
-function sample(items, cap, priority){
+/* ---------- Sagome vettoriali per tipo, su canvas unico ----------
+   Ogni sagoma è disegnata con prua verso l'alto (nord) e ruotata
+   secondo rotta/prua reale. Colore = categoria, contorno scuro. */
+function shapeSize(){ const z=map.getZoom(); return z<=3?13 : z<=5?16 : z<=7?19 : 22; }
+function drawFlightShape(ctx, cat, type, s, color){
+  const u = s/2;
+  ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  if(cat === "militari"){ /* caccia a delta */
+    ctx.moveTo(0,-u); ctx.lineTo(u*.28,-u*.1); ctx.lineTo(u,u*.75); ctx.lineTo(u*.34,u*.55);
+    ctx.lineTo(u*.3,u); ctx.lineTo(-u*.3,u); ctx.lineTo(-u*.34,u*.55); ctx.lineTo(-u,u*.75);
+    ctx.lineTo(-u*.28,-u*.1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.85)";
+    ctx.beginPath(); ctx.ellipse(0,-u*.35,u*.13,u*.3,0,0,7); ctx.fill();
+  } else if(cat === "cargo"){ /* cargo tozzo, ala dritta, 4 motori */
+    ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.42,-u*.7,u*.4,-u*.1);
+    ctx.lineTo(u,u*.25); ctx.lineTo(u,u*.5); ctx.lineTo(u*.42,u*.42);
+    ctx.lineTo(u*.4,u*.8); ctx.lineTo(u*.75,u); ctx.lineTo(u*.75,u*1.05); ctx.lineTo(0,u*.88);
+    ctx.lineTo(-u*.75,u*1.05); ctx.lineTo(-u*.75,u); ctx.lineTo(-u*.4,u*.8);
+    ctx.lineTo(-u*.42,u*.42); ctx.lineTo(-u,u*.5); ctx.lineTo(-u,u*.25); ctx.lineTo(-u*.4,-u*.1);
+    ctx.quadraticCurveTo(-u*.42,-u*.7,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(2,8,18,.8)";
+    for(const x of [-.72,-.45,.45,.72]){ ctx.beginPath(); ctx.arc(u*x,u*.32,u*.1,0,7); ctx.fill(); }
+  } else if(cat === "altri" && heliTypes.has((type||"").toUpperCase())){ /* elicottero */
+    ctx.ellipse(0,-u*.15,u*.34,u*.55,0,0,7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,u*.3); ctx.lineTo(u*.12,u); ctx.lineTo(-u*.12,u); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-u,-u*.2); ctx.lineTo(u,-u*.2); ctx.moveTo(0,-u); ctx.lineTo(0,u*.55); ctx.stroke();
+  } else if(cat === "altri"){ /* piccolo aereo a elica */
+    ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.3,-u*.6,u*.28,0);
+    ctx.lineTo(u*.85,u*.15); ctx.lineTo(u*.85,u*.38); ctx.lineTo(u*.28,u*.3);
+    ctx.lineTo(u*.24,u*.75); ctx.lineTo(u*.55,u*.95); ctx.lineTo(0,u*.82);
+    ctx.lineTo(-u*.55,u*.95); ctx.lineTo(-u*.24,u*.75); ctx.lineTo(-u*.28,u*.3);
+    ctx.lineTo(-u*.85,u*.38); ctx.lineTo(-u*.85,u*.15); ctx.lineTo(-u*.28,0);
+    ctx.quadraticCurveTo(-u*.3,-u*.6,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else { /* jet di linea: fusoliera snella, ali a freccia */
+    ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.3,-u*.65,u*.27,-u*.05);
+    ctx.lineTo(u,u*.55); ctx.lineTo(u,u*.78); ctx.lineTo(u*.27,u*.45);
+    ctx.lineTo(u*.24,u*.8); ctx.lineTo(u*.6,u); ctx.lineTo(u*.6,u*1.05); ctx.lineTo(0,u*.9);
+    ctx.lineTo(-u*.6,u*1.05); ctx.lineTo(-u*.6,u); ctx.lineTo(-u*.24,u*.8);
+    ctx.lineTo(-u*.27,u*.45); ctx.lineTo(-u,u*.78); ctx.lineTo(-u,u*.55); ctx.lineTo(-u*.27,-u*.05);
+    ctx.quadraticCurveTo(-u*.3,-u*.65,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.9)";
+    ctx.beginPath(); ctx.ellipse(0,-u*.55,u*.11,u*.2,0,0,7); ctx.fill();
+  }
+}
+function drawShipShape(ctx, cat, s, color){
+  const u = s/2;
+  ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
+  const hull = (w, len) => {
+    ctx.beginPath();
+    ctx.moveTo(0,-u*len); ctx.quadraticCurveTo(u*w,-u*len*.55,u*w,u*len*.55);
+    ctx.quadraticCurveTo(u*w,u*len,0,u*len);
+    ctx.quadraticCurveTo(-u*w,u*len,-u*w,u*len*.55);
+    ctx.quadraticCurveTo(-u*w,-u*len*.55,0,-u*len);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  };
+  if(cat === "passeggeri"){ /* nave passeggeri/crociera: scafo lungo, sovrastrutture */
+    hull(.34, 1.05);
+    ctx.fillStyle = "rgba(255,255,255,.92)";
+    ctx.fillRect(-u*.22,-u*.45,u*.44,u*.95);
+    ctx.fillStyle = "rgba(2,8,18,.75)";
+    ctx.fillRect(-u*.22,-u*.45,u*.44,u*.14); ctx.fillRect(-u*.14,u*.55,u*.28,u*.2);
+  } else if(cat === "cargo"){ /* portacontainer: blocchi colorati a poppa/prua */
+    hull(.4, 1);
+    const cols = ["#f59e0b","#38bdf8","#f472b6","#a3e635"];
+    for(let r=0;r<4;r++) for(let c=0;c<2;c++){
+      ctx.fillStyle = cols[(r*2+c)%4];
+      ctx.fillRect(-u*.3+c*u*.32, -u*.55+r*u*.3, u*.28, u*.24);
+    }
+    ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-u*.24,u*.68,u*.48,u*.2);
+  } else if(cat === "petroliere"){ /* petroliera: scafo lungo, cisterne tonde */
+    hull(.38, 1.08);
+    ctx.fillStyle = "rgba(255,255,255,.85)";
+    for(const y of [-.62,-.25,.12,.49]){ ctx.beginPath(); ctx.arc(0,u*y,u*.2,0,7); ctx.fill(); ctx.stroke(); }
+    ctx.fillStyle = "rgba(2,8,18,.75)"; ctx.fillRect(-u*.24,u*.8,u*.48,u*.18);
+  } else if(cat === "militari"){ /* nave da guerra: scafo affilato, torretta */
+    ctx.beginPath();
+    ctx.moveTo(0,-u*1.1); ctx.lineTo(u*.3,-u*.2); ctx.lineTo(u*.34,u*.8); ctx.lineTo(0,u);
+    ctx.lineTo(-u*.34,u*.8); ctx.lineTo(-u*.3,-u*.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.9)";
+    ctx.beginPath(); ctx.arc(0,-u*.35,u*.17,0,7); ctx.fill();
+    ctx.fillRect(-u*.2,u*.05,u*.4,u*.4);
+    ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0,-u*.35); ctx.lineTo(0,-u*.85); ctx.stroke();
+  } else { /* altra imbarcazione: scafo semplice con cabina */
+    hull(.36, .95);
+    ctx.fillStyle = "rgba(255,255,255,.9)";
+    ctx.fillRect(-u*.2,-u*.1,u*.4,u*.45);
+  }
+}
+/* Densità: disegna fino a migliaia di sagome; oltre, campione distribuito
+   a griglia (round-robin per cella) così nessuna zona resta vuota. */
+function distributedSample(items, cap){
   if(items.length <= cap) return items;
-  /* Una cella di griglia = un marker, militari e selezionato sempre inclusi. */
-  const cell = 360 / (Math.pow(2, map.getZoom()) * 10);
-  const sorted = items.slice().sort((a,b)=>priority(a)-priority(b));
-  const seen = new Set(), out = [];
-  for(const it of sorted){
-    const key = Math.round(it.lat/cell)+":"+Math.round(it.lon/cell);
-    if(seen.has(key) && priority(it) > 0) continue;
-    seen.add(key); out.push(it);
-    if(out.length >= cap) break;
+  const b = map.getBounds();
+  const cols = 48, rows = 32, cells = new Map();
+  for(const it of items){
+    const cx = clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
+    const cy = clamp(Math.floor((it.lat-b.getSouth())/(b.getNorth()-b.getSouth())*rows),0,rows-1);
+    const key = cy*cols+cx;
+    if(!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(it);
+  }
+  const lists = [...cells.values()], out = [];
+  let round = 0;
+  while(out.length < cap){
+    let added = false;
+    for(const list of lists){
+      if(list[round]){ out.push(list[round]); added = true; if(out.length >= cap) break; }
+    }
+    if(!added) break;
+    round++;
   }
   return out;
 }
-function syncMarkers(items, markers, layer, cats, kind){
-  const keep = new Set();
-  const radius = map.getZoom()<=3 ? 3 : map.getZoom()<=6 ? 4 : 5;
-  for(const it of items){
-    const id = kind==="flight" ? it.hex.toLowerCase() : String(it.mmsi);
-    keep.add(id);
-    let m = markers.get(id);
-    if(!m){
-      m = L.circleMarker([it.lat,it.lon], {
-        renderer:canvasRenderer, radius, weight:1,
-        color:"rgba(0,0,0,.55)", fillColor:cats[it.category].color, fillOpacity:0.92
-      }).addTo(layer);
-      m.on("click", ()=>{ const d=m._data; if(d) kind==="flight" ? showFlight(d) : showShip(d); });
-      markers.set(id, m);
-    } else {
-      const ll = m.getLatLng();
-      if(Math.abs(ll.lat-it.lat) > 1e-5 || Math.abs(ll.lng-it.lon) > 1e-5) m.setLatLng([it.lat,it.lon]);
-      if(m._cat !== it.category) m.setStyle({fillColor:cats[it.category].color});
-      if(m._radius !== radius) m.setRadius(radius);
-    }
-    m._data = it; m._cat = it.category; m._radius = radius;
-  }
-  for(const [id,m] of markers) if(!keep.has(id)){ layer.removeLayer(m); markers.delete(id); }
-}
+let renderQueued = false;
 function renderMarkers(){
-  const b = viewBounds(0.05), cap = markerCap();
+  if(renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(()=>{ renderQueued = false; drawVehicles(); });
+}
+function drawVehicles(){
+  sizeOverlays(); /* riallinea il canvas alla vista corrente dopo pan/zoom */
+  const {ctx, canvas} = vehicleOverlay;
+  const size = map.getSize();
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,size.x,size.y);
+  drawnItems = [];
+  const b = viewBounds(0.03);
+  const s = shapeSize();
+  const cap = map.getZoom()<=3 ? 5000 : 6500;
   if(mode === "voli"){
-    syncMarkers([], shipMarkers, shipLayer, shipCats, "ship");
-    const visF = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
-    syncMarkers(sample(visF, cap, a=>a.category==="militari"?0:1), flightMarkers, flightLayer, flightCats, "flight");
-    updateCounts(visF.length, 0);
+    const vis = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
+    for(const a of distributedSample(vis, cap)){
+      const p = map.latLngToContainerPoint([a.lat,a.lon]);
+      ctx.save(); ctx.translate(p.x,p.y);
+      ctx.rotate(((Number.isFinite(a.track)?a.track:0))*Math.PI/180);
+      drawFlightShape(ctx, a.category, a.t, s, flightCats[a.category].color);
+      ctx.restore();
+      drawnItems.push({x:p.x,y:p.y,item:a,kind:"flight"});
+    }
+    updateCounts(vis.length, 0);
   } else {
-    syncMarkers([], flightMarkers, flightLayer, flightCats, "flight");
-    const visS = [...ships.values()].filter(s=>activeShips.has(s.category)&&inView(s.lat,s.lon,b));
-    syncMarkers(sample(visS, cap, s=>s.category==="militari"?0:1), shipMarkers, shipLayer, shipCats, "ship");
-    updateCounts(0, visS.length);
+    const vis = [...ships.values()].filter(x=>activeShips.has(x.category)&&inView(x.lat,x.lon,b));
+    for(const x of distributedSample(vis, cap)){
+      const p = map.latLngToContainerPoint([x.lat,x.lon]);
+      const hdg = Number.isFinite(x.heading) && x.heading !== 511 ? x.heading
+                : Number.isFinite(x.cog) ? x.cog : 0;
+      ctx.save(); ctx.translate(p.x,p.y);
+      ctx.rotate(hdg*Math.PI/180);
+      drawShipShape(ctx, x.category, s, shipCats[x.category].color);
+      ctx.restore();
+      drawnItems.push({x:p.x,y:p.y,item:x,kind:"ship"});
+    }
+    updateCounts(0, vis.length);
   }
 }
+map.on("click", e=>{
+  let best = null, bestD = 28;
+  for(const d of drawnItems){
+    const dist = Math.hypot(d.x-e.containerPoint.x, d.y-e.containerPoint.y);
+    if(dist < bestD){ bestD = dist; best = d; }
+  }
+  if(best) best.kind==="flight" ? showFlight(best.item) : showShip(best.item);
+});
 function updateCounts(visF, visS){
   $(".plane-count").textContent = `✈ ${visF}`;
   $(".ship-count").textContent = `▲ ${visS}`;
   $(".plane-count").hidden = mode !== "voli";
   $(".ship-count").hidden = mode !== "navi";
-  const fc={}, sc={};
-  for(const a of flights.values()) fc[a.category]=(fc[a.category]||0)+1;
-  for(const s of ships.values()) sc[s.category]=(sc[s.category]||0)+1;
+  const b = viewBounds(0.03), fc={}, sc={};
+  for(const a of flights.values()) if(inView(a.lat,a.lon,b)) fc[a.category]=(fc[a.category]||0)+1;
+  for(const s of ships.values()) if(inView(s.lat,s.lon,b)) sc[s.category]=(sc[s.category]||0)+1;
   for(const k of Object.keys(flightCats)) $("#count-flight-"+k).textContent = fc[k]||0;
   for(const k of Object.keys(shipCats)) $("#count-ship-"+k).textContent = sc[k]||0;
 }
 
+/* ---------- Meteo a ZONE colorate (heatmap interpolata) ----------
+   Griglia Open-Meteo densa sull'area visibile -> canvas piccolo
+   cols×rows colorato per valore -> ingrandito con smoothing+blur:
+   zone sfumate continue, niente frecce né etichette sparse. */
+const tempStops = [[-25,[49,54,149]],[-10,[69,117,180]],[0,[116,173,209]],[8,[171,217,233]],
+  [15,[255,255,191]],[22,[254,204,92]],[28,[253,141,60]],[35,[240,59,32]],[42,[189,0,38]]];
+const windStops = [[0,[34,94,168,0]],[8,[65,182,196,90]],[18,[161,218,180,130]],
+  [30,[255,255,204,160]],[45,[254,204,92,190]],[65,[253,141,60,220]],[90,[240,59,32,245]]];
+function scaleColor(stops, v){
+  if(v <= stops[0][0]) return stops[0][1];
+  for(let i=1;i<stops.length;i++){
+    if(v <= stops[i][0]){
+      const [v0,c0]=stops[i-1], [v1,c1]=stops[i], t=(v-v0)/(v1-v0);
+      return c0.map((c,k)=>Math.round(c+(c1[k]-c)*t));
+    }
+  }
+  return stops[stops.length-1][1];
+}
+function drawWeather(){
+  sizeOverlays();
+  const {ctx} = weatherOverlay;
+  const size = map.getSize();
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,size.x,size.y);
+  if(!weatherOn.size || !weatherData) return;
+  const {cols, rows, bounds, values} = weatherData;
+  /* Angoli della griglia in pixel schermo (la griglia copre l'area
+     richiesta; se l'utente si è spostato, le zone restano geografiche). */
+  const nw = map.latLngToContainerPoint([bounds.north, bounds.west]);
+  const se = map.latLngToContainerPoint([bounds.south, bounds.east]);
+  const cellW = (se.x-nw.x)/cols, cellH = (se.y-nw.y)/rows;
+  const layers = [];
+  if(weatherOn.has("temp")) layers.push(v=>{
+    if(!Number.isFinite(v.temp)) return null;
+    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],150];
+  });
+  if(weatherOn.has("wind")) layers.push(v=>{
+    if(!Number.isFinite(v.wind)) return null;
+    const c = scaleColor(windStops, v.wind); return [c[0],c[1],c[2],c[3]];
+  });
+  if(weatherOn.has("rain")) layers.push(v=>{
+    if(v.snow > 0){ const a = clamp(90+v.snow*160,90,235); return [240,249,255,a]; }
+    if(!(v.rain > 0)) return null;
+    const t = clamp(Math.log1p(v.rain)/Math.log1p(8), 0, 1);
+    return [Math.round(125-90*t), Math.round(211-90*t), 252, Math.round(110+140*t)];
+  });
+  for(const colorOf of layers){
+    const small = document.createElement("canvas");
+    small.width = cols; small.height = rows;
+    const sctx = small.getContext("2d");
+    const img = sctx.createImageData(cols, rows);
+    values.forEach((v,i)=>{
+      const c = colorOf(v);
+      if(!c) return;
+      /* values: riga 0 = sud; canvas: riga 0 = nord */
+      const col = i % cols, rowFromSouth = Math.floor(i/cols);
+      const idx = ((rows-1-rowFromSouth)*cols + col) * 4;
+      img.data[idx]=c[0]; img.data[idx+1]=c[1]; img.data[idx+2]=c[2]; img.data[idx+3]=c[3];
+    });
+    sctx.putImageData(img,0,0);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    try{ ctx.filter = `blur(${Math.max(6, Math.min(cellW,cellH)*0.55)}px)`; }catch(e){}
+    /* Mezza cella di margine: i valori sono ai centri cella. */
+    ctx.drawImage(small, nw.x-cellW/2, nw.y-cellH/2, (se.x-nw.x)+cellW, (se.y-nw.y)+cellH);
+    ctx.restore();
+  }
+}
+let weatherCtl = null;
+async function loadWeather(){
+  if(!weatherOn.size){ weatherData=null; drawWeather(); $("#weatherLegend").hidden=true; $("#weatherStatus").textContent=""; return; }
+  if(weatherCtl) weatherCtl.abort();
+  weatherCtl = new AbortController();
+  $("#weatherStatus").textContent="carico…";
+  const b=map.getBounds(), z=map.getZoom();
+  const cols = z<=2?24 : z<=4?22 : z<=6?18 : 14;
+  const rows = z<=2?14 : z<=4?14 : 11;
+  const south=clamp(b.getSouth(),-80,80), north=clamp(b.getNorth(),-80,80);
+  const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
+  const points=[];
+  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+    points.push([south+(north-south)*(j+.5)/rows, west+(east-west)*(i+.5)/cols]);
+  try{
+    const lat=points.map(p=>p[0].toFixed(2)).join(","), lon=points.map(p=>p[1].toFixed(2)).join(",");
+    const data=await fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=auto`,16000,weatherCtl.signal,600000);
+    const rowsData=Array.isArray(data)?data:[data];
+    weatherData = {cols, rows, bounds:{south,north,west,east},
+      values: rowsData.map(r=>{ const c=r.current||{};
+        return {temp:c.temperature_2m, rain:Math.max(c.rain||0,(c.precipitation||0)-(c.snowfall||0)),
+                snow:c.snowfall||0, wind:c.wind_speed_10m}; })};
+    drawWeather();
+    $("#weatherStatus").textContent="Open-Meteo";
+    renderWeatherLegend();
+  }catch(e){ if(!weatherCtl.signal.aborted) $("#weatherStatus").textContent="meteo non disponibile"; }
+}
+function gradientCss(stops, alpha=false){
+  const min=stops[0][0], max=stops[stops.length-1][0];
+  return `linear-gradient(90deg,${stops.map(([v,c])=>{
+    const a = alpha && c.length>3 ? (c[3]/255).toFixed(2) : 1;
+    return `rgba(${c[0]},${c[1]},${c[2]},${a}) ${((v-min)/(max-min)*100).toFixed(0)}%`;
+  }).join(",")})`;
+}
+function renderWeatherLegend(){
+  const parts=[];
+  if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>-25°…42°C</span></div>`);
+  if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>0…90 km/h</span></div>`);
+  if(weatherOn.has("rain")) parts.push(`<div class="legend-row"><span>Pioggia</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(125,211,252,.45),rgba(35,121,252,1))"></div><span>debole…forte · bianco=neve</span></div>`);
+  $("#weatherLegend").innerHTML = parts.join("");
+  $("#weatherLegend").hidden = !parts.length;
+}
+function scheduleWeather(delay=500){ clearTimeout(weatherTimer); weatherTimer=setTimeout(loadWeather,delay); }
+document.querySelectorAll("[data-weather]").forEach(b=>b.onclick=()=>{
+  const key=b.dataset.weather;
+  weatherOn.has(key)?weatherOn.delete(key):weatherOn.add(key);
+  b.setAttribute("aria-pressed",String(weatherOn.has(key)));
+  if(weatherData) drawWeather();
+  renderWeatherLegend();
+  scheduleWeather(0);
+});
 /* ---------- UI ---------- */
 function makeChips(el, cats, active, kind){
   el.innerHTML = "";
@@ -396,7 +703,7 @@ function showShip(s){
 }
 
 /* ---------- Refresh intelligente ---------- */
-function refreshInterval(){ const z=map.getZoom(); return z<=3?45000 : z<=6?30000 : 15000; }
+function refreshInterval(){ const z=map.getZoom(); return z<=3?60000 : z<=6?35000 : 18000; }
 async function refresh(){
   if(paused || document.hidden) return;
   const gen = ++refreshGen;
@@ -429,7 +736,7 @@ function scheduleRefresh(delay=700){
 }
 map.on("moveend zoomend", ()=>{
   syncLabels();
-  renderMarkers();               /* subito, dai dati già in memoria */
+  renderMarkers(); drawWeather(); /* subito, dai dati già in memoria */
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
   if(weatherOn.size) scheduleWeather(700);
 });
@@ -485,56 +792,9 @@ function locate(center=false){
 $("#locateBtn").onclick=()=>{ if(userLatLng) map.setView(userLatLng,Math.max(map.getZoom(),9)); else locate(true); };
 locate(false);
 
-/* ---------- Meteo solo area visibile, solo layer attivi ---------- */
-let weatherCtl = null;
-async function loadWeather(){
-  if(!weatherOn.size){ weatherLayer.clearLayers(); $("#weatherLegend").hidden=true; $("#weatherStatus").textContent=""; return; }
-  if(weatherCtl) weatherCtl.abort();
-  weatherCtl = new AbortController();
-  $("#weatherStatus").textContent="carico…";
-  const b=map.getBounds(), z=map.getZoom();
-  const cols = z<=3?4 : z<=6?5 : 6, rows = z<=3?3 : 4;
-  const points=[];
-  for(let i=0;i<cols;i++) for(let j=0;j<rows;j++)
-    points.push([clamp(b.getSouth()+(b.getNorth()-b.getSouth())*(j+.5)/rows,-80,80),
-                 clamp(b.getWest()+(b.getEast()-b.getWest())*(i+.5)/cols,-180,180)]);
-  try{
-    const lat=points.map(p=>p[0].toFixed(2)).join(","), lon=points.map(p=>p[1].toFixed(2)).join(",");
-    const data=await fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=auto`,14000,weatherCtl.signal,600000);
-    const rowsData=Array.isArray(data)?data:[data];
-    weatherLayer.clearLayers();
-    rowsData.forEach((row,i)=>{
-      const [la,lo]=points[i], cur=row.current||{};
-      if(weatherOn.has("rain")&&(cur.precipitation>0||cur.rain>0||cur.snowfall>0)){
-        L.circle([la,lo],{renderer:canvasRenderer,radius:Math.max(20000,map.distance([la,lo],[la,lo+1])*.4),
-          color:cur.snowfall>0?"#e0f2fe":"#38bdf8",weight:1,fillColor:cur.snowfall>0?"#e0f2fe":"#0284c7",fillOpacity:.28})
-          .bindTooltip(`${cur.snowfall>0?"Neve":"Pioggia"} ${cur.precipitation??0} mm`).addTo(weatherLayer);
-      }
-      if(weatherOn.has("wind")&&Number.isFinite(cur.wind_direction_10m)){
-        const deg=(cur.wind_direction_10m+180)%360, size=clamp(15+(cur.wind_speed_10m||0)*.4,15,30);
-        L.marker([la,lo],{interactive:false,icon:L.divIcon({className:"vehicle-icon",iconSize:[34,34],iconAnchor:[17,17],
-          html:`<div class="weather-arrow" style="font-size:${size}px;transform:rotate(${deg}deg)">↑</div>`})}).addTo(weatherLayer);
-      }
-      if(weatherOn.has("temp")&&Number.isFinite(cur.temperature_2m)){
-        L.marker([la,lo],{interactive:false,icon:L.divIcon({className:"vehicle-icon",iconSize:[54,24],iconAnchor:[27,12],
-          html:`<div class="weather-temp">${Math.round(cur.temperature_2m)}°C</div>`})}).addTo(weatherLayer);
-      }
-    });
-    $("#weatherStatus").textContent="Open-Meteo";
-    const legend=[];
-    if(weatherOn.has("wind")) legend.push("Frecce: direzione verso cui soffia il vento");
-    if(weatherOn.has("rain")) legend.push("Zone azzurre: pioggia · bianche: neve");
-    if(weatherOn.has("temp")) legend.push("Etichette: temperatura attuale");
-    $("#weatherLegend").textContent=legend.join(" · "); $("#weatherLegend").hidden=false;
-  }catch(e){ if(!weatherCtl.signal.aborted) $("#weatherStatus").textContent="meteo non disponibile"; }
-}
-function scheduleWeather(delay=500){ clearTimeout(weatherTimer); weatherTimer=setTimeout(loadWeather,delay); }
-document.querySelectorAll("[data-weather]").forEach(b=>b.onclick=()=>{
-  const key=b.dataset.weather;
-  weatherOn.has(key)?weatherOn.delete(key):weatherOn.add(key);
-  b.setAttribute("aria-pressed",String(weatherOn.has(key)));
-  scheduleWeather(0);
-});
+
+/* Ridimensionamento/rotazione: canvas alla nuova misura e ridisegno. */
+map.on("resize", ()=>{ sizeOverlays(); renderMarkers(); drawWeather(); });
 
 setMode(mode, false);
 refresh();

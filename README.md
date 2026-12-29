@@ -6,13 +6,13 @@ Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e met
 
 - Mappa mondiale scura Leaflet + tile Esri World Dark Gray (dati OpenStreetMap), etichette solo da zoom 4 in su.
 - **Modalità esclusiva Voli / Navi** (selettore ben visibile sotto la barra superiore, scelta ricordata in `localStorage`, default Voli): si carica e si mostra solo la fonte attiva, l'altra non viene nemmeno scaricata.
-- Voli ADS-B con filtri: di linea, cargo, militari, altri.
-- Navi AIS con filtri: passeggeri, cargo, petroliere, militari, altre.
+- Voli ADS-B con filtri: di linea, cargo, militari, altri. **Sagome diverse per tipo** (jet di linea, cargo tozzo con 4 motori, caccia a delta, elicottero/piccolo aereo) ruotate secondo la rotta, disegnate su un unico canvas.
+- Navi AIS con filtri: passeggeri, cargo, petroliere, militari, altre. **Sagome diverse per tipo** (passeggeri con sovrastrutture, portacontainer, petroliera con cisterne, nave da guerra, altra imbarcazione) ruotate secondo la prua, su canvas unico; tocco = mezzo più vicino.
 - Pannello filtri chiudibile, chiuso di default su telefono.
 - Ricerca per numero di volo, registrazione, nome nave o MMSI.
 - Dettaglio mezzo al tocco; per molti voli anche compagnia e rotta da adsbdb.
 - Posizione utente via geolocalizzazione del browser, con pulsante per centrarsi.
-- Barra meteo fissa in basso: vento, pioggia/neve e temperatura da Open-Meteo.
+- Barra meteo fissa in basso con **zone colorate interpolate** (heatmap su canvas da griglia Open-Meteo densa sull'area visibile, fino a 24×14 punti): Vento = zone per intensità con legenda km/h, Pioggia = zone azzurre/blu per intensità e bianche per la neve, Temperatura = gradiente blu freddo → rosso caldo con legenda °C. Niente frecce né etichette sparse.
 - L'aggiornamento dati aggiorna solo i marker: non ricentra la mappa e non perde zoom o spostamento mentre ci si muove.
 
 ## Fonti e limiti onesti della versione statica
@@ -21,7 +21,7 @@ Verifica dal vivo del 2026-12-29:
 
 - **Voli:** catena di rotte verificata dal vivo il 2026-12-29 con header `Origin: https://zambellimatteo.github.io`: (1) `api.airplanes.live` diretto — invia `Access-Control-Allow-Origin: *` ma risponde **403** su alcune reti/IP (verificato da IP datacenter e segnalato dal telefono); (2) `opendata.adsb.fi` via proxy CORS pubblico `corsproxy.link` — **200** con `Access-Control-Allow-Origin: *`, 54-78 aerei reali su Roma/Milano in ~1 s; (3) `api.adsb.lol` via `corsproxy.site` — **200** con `Access-Control-Allow-Origin: *`, 47-75 aerei in ~1,5-2,5 s. `adsb.fi`/`adsb.lol` diretti rispondono 200 ai server ma **senza header CORS** (il browser li blocca) e con rate-limit 429 se interrogati troppo spesso: per questo passano dai proxy, che sono servizi pubblici gratuiti senza garanzia di continuità — se un proxy cade, la catena prova la rotta successiva e la pagina dichiara la fonte usata nel dettaglio volo. La copertura dipende dai ricevitori volontari ADS-B e dalle query per area/centri.
 - **Navi:** Open Waters AIS e facha.dev inviano header CORS; Digitraffic copre il Baltico. L'AIS gratuito è soprattutto costiero e nei porti: le navi in pieno oceano possono non comparire. I limiti anonimi delle fonti possono ridurre temporaneamente i risultati.
-- **Meteo:** Open-Meteo invia header CORS; i valori sono su una griglia di punti nell'area visibile, non un radar meteorologico continuo.
+- **Meteo:** Open-Meteo invia header CORS (griglia 24×14 = 336 punti verificata 200 il 2026-12-29); le zone sono interpolate e sfumate da quella griglia, non un radar meteorologico continuo: i confini delle zone sono approssimati.
 - **Rotte voli:** adsbdb invia header CORS, ma non tutti i callsign hanno una rotta nota.
 - Nessun dato viene inventato: se una fonte non risponde, la pagina lo segnala e conserva gli ultimi dati reali caricati.
 
@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229d` (visibile nel pannello filtri; asset con query `?v=20261229d` per evitare cache vecchie).
+Build corrente: `20261229e` (visibile nel pannello filtri; asset con query `?v=20261229e` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -39,3 +39,10 @@ Build corrente: `20261229d` (visibile nel pannello filtri; asset con query `?v=2
 - **Meteo proporzionale:** griglia di punti ridotta a zoom largo, layer creati solo se attivi.
 - **Tile leggere:** `updateWhenIdle`, niente aggiornamento durante lo zoom, `keepBuffer` minimo, `maxNativeZoom` limitato; niente filtri CSS sulle tile.
 - **CSS leggero:** niente `backdrop-filter` su mobile (solo desktop), transizioni minime, rispetto di `prefers-reduced-motion`.
+
+## Densità a zoom largo (build 20261229e)
+
+- **Query su tutta l'area visibile:** i centri di query voli sono distribuiti sull'intero viewport (hub reali + griglia regolare, fino a 36 centri a vista mondiale, richieste in parallelo a gruppi di 6, cache 45 s); le navi a zoom largo usano box grandi centrate su fino a 8 porti principali distribuiti nell'area. Anche senza zoom la mappa mostra i mezzi di quella zona, non solo vicino a pochi hub.
+- **Niente mappa vuota per campionamento:** sagome su canvas unico fino a ~5.000-6.500 mezzi disegnati; oltre, campione distribuito a griglia (round-robin per cella) così ogni zona resta popolata. I contatori mostrano i mezzi reali nell'area visibile.
+- **Fusione dati:** se una query fallisce per rate-limit, i mezzi già noti (ultimi 12-20 minuti) restano visibili invece di svuotare la mappa.
+- Limite residuo: il raggio massimo delle fonti voli è 250 nm per query (500 nm = HTTP 400 verificato) e Open Waters AIS applica un rate-limit severo (429 verificato con query ravvicinate): a vista mondiale la copertura è ampia ma non letteralmente ogni mezzo del pianeta.
