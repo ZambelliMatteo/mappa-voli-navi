@@ -58,3 +58,7 @@ restanti si caricano in background con pacing rispettoso dei rate-limit
 dei proxy (~1 richiesta ogni 4 s, rotte alternate), con stato
 "caricamento copertura X/Y" in pagina. I mezzi recenti sono salvati in
 localStorage: alla riapertura la mappa è già popolata.
+
+## Build 20261229k — correzione zoom/pan mobile
+
+Bug dal video telefono 2026-12-29: pinch zoom-out con rettangolo grigio sempre più piccolo al centro e sfondo vuoto, etichette enormi sfocate dopo pan, contatore a 0 in area nuova. Causa: opzioni tile `updateWhenIdle:true` + `updateWhenZooming:false` + `keepBuffer:1`: durante il gesto Leaflet non richiedeva tile nuove e scalava le vecchie; con rete lenta il riempimento arrivava secondi dopo (riprodotto in locale headless 390×844 con tile ritardate 900 ms: 0 tile caricate a metà zoom-out). Correzione: `updateWhenIdle:false`, `updateWhenZooming:true`, `keepBuffer:2`, `fadeAnimation:true`; canvas mezzi ridimensionato solo quando cambia misura e ridisegnato (throttled) durante lo zoom; centro vista come prima query voli; status coerente col contatore in area e retry automatico se l'area nuova è ancora vuota; `invalidateSize` su rotazione/visualViewport (barre browser in-app).

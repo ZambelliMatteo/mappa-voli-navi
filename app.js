@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229j";
+const BUILD = "20261229k";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -10,12 +10,19 @@ const canvasRenderer = L.canvas({padding:0.4});
 const map = L.map("map", {
   worldCopyJump:true, zoomControl:true, attributionControl:true,
   preferCanvas:true, renderer:canvasRenderer,
-  zoomAnimation:true, fadeAnimation:false, markerZoomAnimation:false,
+  zoomAnimation:true, fadeAnimation:true, markerZoomAnimation:false,
   inertia:true, wheelPxPerZoomLevel:90
 }).setView([28, 12], 2);
+/* Tile SEMPRE aggiornate durante gesto e zoom: con updateWhenIdle:true +
+   updateWhenZooming:false (build <=j) durante il pinch Leaflet non chiedeva
+   tile nuove e scalava le vecchie — rettangolo grigio sempre più piccolo
+   zoomando fuori, etichette enormi sfocate zoomando dentro/pan, con rete
+   lenta il riempimento arrivava secondi dopo (video telefono 2026-12-29,
+   riprodotto in locale con tile ritardate 900 ms: 0 tile caricate a metà
+   zoom-out). keepBuffer:2 precarica il contorno per pan fluidi. */
 const tileOpts = {
-  maxZoom:18, maxNativeZoom:16, keepBuffer:1,
-  updateWhenIdle:true, updateWhenZooming:false,
+  maxZoom:18, maxNativeZoom:16, keepBuffer:2,
+  updateWhenIdle:false, updateWhenZooming:true,
   attribution:'© OpenStreetMap · Esri · Voli airplanes.live/adsb.fi/adsb.lol · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
@@ -45,10 +52,14 @@ const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
 function sizeOverlays(){
   const size = map.getSize(), tl = map.containerPointToLayerPoint([0,0]);
   for(const o of [weatherOverlay, vehicleOverlay]){
-    o.canvas.width = Math.round(size.x * DPR);
-    o.canvas.height = Math.round(size.y * DPR);
-    o.canvas.style.width = size.x + "px";
-    o.canvas.style.height = size.y + "px";
+    /* Ridimensiona solo se cambia davvero: assegnare width/height a ogni
+       ridisegno cancella e rialloca il canvas (costoso durante i gesti). */
+    const w = Math.round(size.x * DPR), h = Math.round(size.y * DPR);
+    if(o.canvas.width !== w || o.canvas.height !== h){
+      o.canvas.width = w; o.canvas.height = h;
+      o.canvas.style.width = size.x + "px";
+      o.canvas.style.height = size.y + "px";
+    }
     L.DomUtil.setPosition(o.canvas, tl);
   }
 }
@@ -94,7 +105,7 @@ let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
 const weatherOn = new Set();
 let weatherData = null; /* {cols,rows,bounds,values:[{temp,rain,snow,wind}]} */
-let weatherTimer = null, refreshTimer = null, moveDebounce = null;
+let weatherTimer = null, refreshTimer = null, moveDebounce = null, emptyRetries = 0;
 let refreshGen = 0, refreshCtl = null;
 let drawnItems = []; /* {x,y,item,kind} per hit-test al tocco */
 
@@ -163,6 +174,10 @@ function queryCenters(){
   rows = clamp(rows, 1, Math.max(1, Math.ceil(hDeg/5.5)));
   cols = clamp(cols, 1, Math.max(1, Math.ceil(wDeg/5.5)));
   const out = [];
+  /* Centro vista per primo: dopo un pan in area nuova (es. Romania nel
+     video, contatore 0) la prima query copre subito ciò che si guarda,
+     non un hub lontano che riempie il budget. */
+  out.push([c.lat, c.lng]);
   const minDist = 420000;
   const push = (lat,lon,force=false)=>{
     if(out.length >= cap) return;
@@ -897,9 +912,22 @@ async function refresh(){
     if(gen !== refreshGen || signal.aborted) return;
     renderMarkers(); /* aggiorna solo i marker: mai ricentrare la mappa qui */
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-    const total = mode==="voli" ? flights.size : ships.size;
-    if(!total) setStatus(mode==="voli" ? "Nessun volo in quest'area o fonte non raggiungibile" : "Nessuna nave in quest'area o fonte non raggiungibile");
-    else setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+flights.size : "▲ "+ships.size}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
+    /* Conteggio NELL'AREA VISIBILE, coerente col contatore in alto: prima
+       lo status diceva "in quest'area ✈ 40" (totale in memoria) mentre il
+       contatore mostrava 0 dopo un pan in area nuova. */
+    const vb = viewBounds(0.03);
+    const inArea = mode==="voli"
+      ? [...flights.values()].filter(a=>inView(a.lat,a.lon,vb)).length
+      : [...ships.values()].filter(s=>inView(s.lat,s.lon,vb)).length;
+    if(!inArea){
+      /* Area nuova senza dati (o fonti in cooldown 429): non dichiarare
+         "aggiornato" a vuoto, riprova presto finché l'area si popola. */
+      setStatus(mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…");
+      if(emptyRetries < 6){ emptyRetries++; scheduleRefresh(5000); }
+    } else {
+      emptyRetries = 0;
+      setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+inArea : "▲ "+inArea}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
+    }
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen) armRefreshTimer(); }
 }
@@ -917,9 +945,21 @@ function scheduleRefresh(delay=700){
 }
 map.on("moveend zoomend", ()=>{
   syncLabels();
+  emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
   renderMarkers(); drawWeather(); /* subito, dai dati già in memoria */
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
   if(weatherOn.size) scheduleWeather(700);
+});
+/* Durante pinch/pan il canvas mezzi sta nel suo pane e Leaflet lo trasforma
+   con la mappa (posizioni giuste, sagome scalate). Ridisegno throttled
+   durante lo zoom per sagome nitide e a misura giusta, solo se i mezzi
+   visibili sono pochi abbastanza da non pesare sul telefono. */
+let gestureDrawAt = 0;
+map.on("zoom", ()=>{
+  const now = performance.now();
+  if(now - gestureDrawAt < 90 || drawnItems.length > 2500) return;
+  gestureDrawAt = now;
+  renderMarkers();
 });
 document.addEventListener("visibilitychange", ()=>{
   if(document.hidden){ clearTimeout(refreshTimer); if(refreshCtl) refreshCtl.abort(); }
@@ -974,8 +1014,17 @@ $("#locateBtn").onclick=()=>{ if(userLatLng) map.setView(userLatLng,Math.max(map
 locate(false);
 
 
-/* Ridimensionamento/rotazione: canvas alla nuova misura e ridisegno. */
+/* Ridimensionamento/rotazione: canvas alla nuova misura e ridisegno.
+   visualViewport copre le barre del browser in-app che compaiono/
+   scompaiono cambiando l'altezza utile senza un vero resize. */
 map.on("resize", ()=>{ sizeOverlays(); renderMarkers(); drawWeather(); });
+let viewportTimer = null;
+const onViewportChange = ()=>{
+  clearTimeout(viewportTimer);
+  viewportTimer = setTimeout(()=>{ map.invalidateSize(); sizeOverlays(); renderMarkers(); drawWeather(); }, 150);
+};
+window.addEventListener("orientationchange", onViewportChange);
+if(window.visualViewport) window.visualViewport.addEventListener("resize", onViewportChange);
 
 setMode(mode, false);
 refresh();
