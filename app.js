@@ -1399,4 +1399,4 @@ if(window.visualViewport) window.visualViewport.addEventListener("resize", onVie
 
 setMode(mode, false);
 refresh();
-console.info("Mappa voli e navi build",BUILD);
+console.info("WARadar build",BUILD);

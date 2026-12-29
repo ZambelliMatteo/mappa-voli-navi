@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#07111f">
-  <title>Mappa voli e navi in tempo reale</title>
-  <meta name="description" content="Mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
+  <title>WARadar — voli e navi in tempo reale</title>
+  <meta name="description" content="WARadar: mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
+  <meta property="og:title" content="WARadar — voli e navi in tempo reale">
+  <meta property="og:description" content="WARadar: mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
   <link rel="preconnect" href="https://unpkg.com" crossorigin>
   <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
   <link rel="preconnect" href="https://corsproxy.link" crossorigin>
@@ -15,13 +17,13 @@
 </head>
 <body>
   <main id="app">
-    <div id="map" aria-label="Mappa mondiale di voli e navi"></div>
+    <div id="map" aria-label="WARadar: mappa mondiale di voli e navi"></div>
 
     <header class="topbar glass">
       <div class="brand">
         <span class="live-dot" aria-hidden="true"></span>
         <div>
-          <strong><span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
+          <strong><span class="app-name">WARadar</span> <span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
           <small id="status">Caricamento dati reali…</small>
         </div>
       </div>
@@ -64,7 +66,7 @@
         perché quelle fonti non inviano header CORS; l'area visibile carica per prima.
         Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano. Meteo a zone interpolate da griglia Open-Meteo (non radar).
       </p>
-      <p class="build">Build 20261229p · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+      <p class="build">WARadar · Build 20261229p · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
     </section>
 
     <section id="detail" class="detail glass" hidden>

@@ -1,4 +1,6 @@
-# Mappa voli e navi in tempo reale
+# WARadar — voli e navi in tempo reale
+
+WARadar è il nome del sito (titolo pagina, intestazione e README). L'URL resta https://zambellimatteo.github.io/mappa-voli-navi/ perché la repository GitHub si chiama ancora `mappa-voli-navi`: rinominarla cambierebbe l'URL e va deciso a parte.
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
