@@ -7,7 +7,7 @@
   <title>Mappa voli e navi in tempo reale</title>
   <meta name="description" content="Mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=20261229c">
+  <link rel="stylesheet" href="style.css?v=20261229d">
 </head>
 <body>
   <main id="app">
@@ -28,9 +28,14 @@
       </div>
     </header>
 
+    <nav class="mode-switch glass" aria-label="Modalità">
+      <button id="modeFlights" type="button" aria-pressed="true">✈ Voli</button>
+      <button id="modeShips" type="button" aria-pressed="false">▲ Navi</button>
+    </nav>
+
     <section id="panel" class="panel glass" aria-label="Ricerca e filtri">
       <div class="search-row">
-        <input id="search" type="search" inputmode="search" autocomplete="off" placeholder="Cerca AZ610, MSC, MMSI…">
+        <input id="search" type="search" inputmode="search" autocomplete="off" placeholder="Cerca AZ610 o registrazione…">
         <button id="searchBtn" type="button">Cerca</button>
       </div>
       <nav class="regions" aria-label="Regioni">
@@ -41,20 +46,21 @@
         <button data-region="asia" type="button">Asia</button>
         <button data-region="oceania" type="button">Oceania</button>
       </nav>
-      <div class="filter-group">
+      <div class="filter-group" id="flightGroup">
         <span class="group-icon plane">✈</span>
         <div id="flightFilters" class="chips"></div>
       </div>
-      <div class="filter-group">
+      <div class="filter-group" id="shipGroup" hidden>
         <span class="group-icon ship">▲</span>
         <div id="shipFilters" class="chips"></div>
       </div>
       <p class="limits">
-        Versione statica GitHub Pages: i dati arrivano direttamente nel browser.
-        I voli usano airplanes.live (adsb.lol/adsb.fi non inviano header CORS, quindi il browser li blocca);
-        le navi AIS gratuite sono soprattutto costiere e nei porti, non in pieno oceano.
+        Modalità esclusiva: vedi o solo voli o solo navi (l'altra fonte non viene caricata).
+        Voli: airplanes.live diretto, con riserva adsb.fi/adsb.lol tramite proxy CORS pubblici
+        (corsproxy.link / corsproxy.site), perché quelle fonti non inviano header CORS.
+        Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano.
       </p>
-      <p class="build">Build 20261229c · carica solo l’area che guardi · zoom e posizione restano dove li lasci</p>
+      <p class="build">Build 20261229d · modalità Voli/Navi · carica solo l’area che guardi · zoom e posizione restano dove li lasci</p>
     </section>
 
     <section id="detail" class="detail glass" hidden>
@@ -72,6 +78,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="app.js?v=20261229c"></script>
+  <script src="app.js?v=20261229d"></script>
 </body>
 </html>

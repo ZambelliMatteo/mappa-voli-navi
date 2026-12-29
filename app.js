@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229c";
+const BUILD = "20261229d";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -16,7 +16,7 @@ const map = L.map("map", {
 const tileOpts = {
   maxZoom:18, maxNativeZoom:16, keepBuffer:1,
   updateWhenIdle:true, updateWhenZooming:false,
-  attribution:'© OpenStreetMap · Esri · Voli airplanes.live · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
+  attribution:'© OpenStreetMap · Esri · Voli airplanes.live/adsb.fi/adsb.lol · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
@@ -48,6 +48,8 @@ const activeShips = new Set(Object.keys(shipCats));
 let flights = new Map(), ships = new Map();
 const flightMarkers = new Map(), shipMarkers = new Map();
 let paused = false, detailOpenSince = 0;
+let mode = "voli";
+try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi") mode = saved; }catch(e){}
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
 const weatherOn = new Set();
@@ -115,47 +117,52 @@ function classifyFlight(a, militaryIds){
   if(/^[A-Z]{3}\d/.test(flight)) return "linea";
   return "altri";
 }
+const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
 async function loadFlights(signal){
   const z = map.getZoom(), b = viewBounds(0.12);
   const centers = queryCenters(hubs);
   const radius = z <= 3 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 30, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
-  /* Feed militari globale solo a zoom largo; da vicino basta la classificazione locale. */
+  /* Feed militari globale solo a zoom largo; catena: diretto, poi proxy CORS. */
   if(z <= 6){
-    try{
-      const mil = await fetchJson("https://api.airplanes.live/v2/mil", 9000, signal, 45000);
-      for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
-    }catch(e){ if(signal.aborted) throw e; errors++; }
-  }
-  for(const [lat,lon] of centers){
-    try{
-      const data = await fetchJson(`https://api.airplanes.live/v2/point/${lat.toFixed(2)}/${lon.toFixed(2)}/${radius}`, 11000, signal, 20000);
-      ok++;
-      for(const a of data.ac||[]){
-        if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-        if(!inView(a.lat, a.lon, b)) continue; /* solo area visibile */
-        found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:"airplanes.live"});
-      }
-    }catch(e){ if(signal.aborted) throw e; errors++; }
-    if(centers.length > 1) await sleep(200);
-  }
-  if(!found.size && !signal.aborted){
-    /* Riserva dichiarata: adsb.lol/adsb.fi senza CORS, il browser può bloccarli. */
-    const c = map.getCenter();
     for(const url of [
-      `https://api.adsb.lol/v2/lat/${c.lat.toFixed(2)}/lon/${c.lng.toFixed(2)}/dist/${radius}`,
-      `https://opendata.adsb.fi/api/v3/lat/${c.lat.toFixed(2)}/lon/${c.lng.toFixed(2)}/dist/${radius}`
+      "https://api.airplanes.live/v2/mil",
+      corsProxy("corsproxy.link", "https://opendata.adsb.fi/api/v2/mil"),
+      corsProxy("corsproxy.site", "https://api.adsb.lol/v2/mil")
     ]){
       try{
-        const data = await fetchJson(url, 8000, signal);
-        for(const a of data.ac||data.aircraft||[]){
-          if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-          if(!inView(a.lat, a.lon, b)) continue;
-          found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:url.includes("adsb.lol")?"adsb.lol":"adsb.fi"});
-        }
-        if(found.size) break;
+        const mil = await fetchJson(url, 9000, signal, 45000);
+        for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
+        if(militaryIds.size) break;
       }catch(e){ if(signal.aborted) throw e; errors++; }
     }
+  }
+  /* Catena rotte verificata dal vivo 2026-12-29 con Origin GitHub Pages:
+     1) airplanes.live diretto (CORS ok, ma 403 su alcune reti/IP);
+     2) adsb.fi via corsproxy.link (200, Access-Control-Allow-Origin: *);
+     3) adsb.lol via corsproxy.site (200, Access-Control-Allow-Origin: *).
+     adsb.fi/adsb.lol diretti non inviano header CORS: il browser li blocca. */
+  const routes = [
+    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(2)}/${lon.toFixed(2)}/${radius}`},
+    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/${radius}`)},
+    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/${radius}`)}
+  ];
+  for(const route of routes){
+    let routeOk = 0, routeErrors = 0;
+    for(const [lat,lon] of centers){
+      try{
+        const data = await fetchJson(route.url(lat,lon), 11000, signal, 20000);
+        routeOk++; ok++;
+        for(const a of data.ac||data.aircraft||[]){
+          if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
+          if(!inView(a.lat, a.lon, b)) continue; /* solo area visibile */
+          found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label});
+        }
+      }catch(e){ if(signal.aborted) throw e; routeErrors++; errors++; }
+      if(centers.length > 1) await sleep(200);
+    }
+    if(found.size) break;
+    if(routeOk && !routeErrors) break; /* fonte ok, zero voli reali in quest'area */
   }
   if(found.size || ok) flights = found;
   return {ok, errors, count:found.size};
@@ -272,15 +279,23 @@ function syncMarkers(items, markers, layer, cats, kind){
 }
 function renderMarkers(){
   const b = viewBounds(0.05), cap = markerCap();
-  const visF = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
-  const visS = [...ships.values()].filter(s=>activeShips.has(s.category)&&inView(s.lat,s.lon,b));
-  syncMarkers(sample(visF, cap, a=>a.category==="militari"?0:1), flightMarkers, flightLayer, flightCats, "flight");
-  syncMarkers(sample(visS, cap, s=>s.category==="militari"?0:1), shipMarkers, shipLayer, shipCats, "ship");
-  updateCounts(visF.length, visS.length);
+  if(mode === "voli"){
+    syncMarkers([], shipMarkers, shipLayer, shipCats, "ship");
+    const visF = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
+    syncMarkers(sample(visF, cap, a=>a.category==="militari"?0:1), flightMarkers, flightLayer, flightCats, "flight");
+    updateCounts(visF.length, 0);
+  } else {
+    syncMarkers([], flightMarkers, flightLayer, flightCats, "flight");
+    const visS = [...ships.values()].filter(s=>activeShips.has(s.category)&&inView(s.lat,s.lon,b));
+    syncMarkers(sample(visS, cap, s=>s.category==="militari"?0:1), shipMarkers, shipLayer, shipCats, "ship");
+    updateCounts(0, visS.length);
+  }
 }
 function updateCounts(visF, visS){
   $(".plane-count").textContent = `✈ ${visF}`;
   $(".ship-count").textContent = `▲ ${visS}`;
+  $(".plane-count").hidden = mode !== "voli";
+  $(".ship-count").hidden = mode !== "navi";
   const fc={}, sc={};
   for(const a of flights.values()) fc[a.category]=(fc[a.category]||0)+1;
   for(const s of ships.values()) sc[s.category]=(sc[s.category]||0)+1;
@@ -305,10 +320,26 @@ function setPanel(open){ panel.classList.toggle("closed",!open); filtersBtn.setA
 setPanel(window.innerWidth >= 760);
 filtersBtn.onclick=()=>setPanel(panel.classList.contains("closed"));
 function updateHidden(){
-  const hidden=(Object.keys(flightCats).length-activeFlights.size)+(Object.keys(shipCats).length-activeShips.size);
+  const hidden = mode==="voli"
+    ? Object.keys(flightCats).length-activeFlights.size
+    : Object.keys(shipCats).length-activeShips.size;
   $("#hiddenCount").textContent=hidden?`(${hidden} nascoste)`:"";
 }
 updateHidden();
+function setMode(next, refreshNow=true){
+  mode = next;
+  try{ localStorage.setItem("mappa-voli-navi-mode", mode); }catch(e){}
+  $("#modeFlights").setAttribute("aria-pressed", String(mode==="voli"));
+  $("#modeShips").setAttribute("aria-pressed", String(mode==="navi"));
+  $("#flightGroup").hidden = mode !== "voli";
+  $("#shipGroup").hidden = mode !== "navi";
+  $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : "Cerca MSC o MMSI…";
+  $("#detail").hidden = true; selected = null; detailOpenSince = 0; routeLayer.clearLayers();
+  updateHidden(); renderMarkers();
+  if(refreshNow && !paused) scheduleRefresh(0);
+}
+$("#modeFlights").onclick = ()=>{ if(mode!=="voli") setMode("voli"); };
+$("#modeShips").onclick = ()=>{ if(mode!=="navi") setMode("navi"); };
 const regions={world:[[28,12],2],europe:[[49,14],4],americas:[[18,-92],3],africa:[[6,20],3],asia:[[31,92],3],oceania:[[-27,146],4]};
 document.querySelectorAll("[data-region]").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("[data-region]").forEach(x=>x.classList.toggle("active",x===b));
@@ -374,12 +405,13 @@ async function refresh(){
   const signal = refreshCtl.signal;
   setStatus("Aggiornamento area visibile…");
   try{
-    const [f,s] = await Promise.allSettled([loadFlights(signal), loadShips(signal)]);
+    await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
     if(gen !== refreshGen || signal.aborted) return;
     renderMarkers(); /* aggiorna solo i marker: mai ricentrare la mappa qui */
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-    if(!flights.size && !ships.size) setStatus("Nessun mezzo in quest'area o fonti non raggiungibili");
-    else setStatus(`Aggiornato ${now} · in quest'area ✈ ${flights.size} ▲ ${ships.size}`);
+    const total = mode==="voli" ? flights.size : ships.size;
+    if(!total) setStatus(mode==="voli" ? "Nessun volo in quest'area o fonte non raggiungibile" : "Nessuna nave in quest'area o fonte non raggiungibile");
+    else setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+flights.size : "▲ "+ships.size}`);
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen) armRefreshTimer(); }
 }
@@ -410,8 +442,11 @@ document.addEventListener("visibilitychange", ()=>{
 async function search(){
   const q=$("#search").value.trim(); if(!q) return;
   const ql=q.toLowerCase();
-  const f=[...flights.values()].find(a=>(a.flight||"").trim().toLowerCase()===ql||(a.r||"").toLowerCase()===ql||a.hex.toLowerCase()===ql);
-  if(f){ map.setView([f.lat,f.lon],Math.max(map.getZoom(),7)); showFlight(f); setPanel(false); return; }
+  if(mode==="voli"){
+    const f=[...flights.values()].find(a=>(a.flight||"").trim().toLowerCase()===ql||(a.r||"").toLowerCase()===ql||a.hex.toLowerCase()===ql);
+    if(f){ map.setView([f.lat,f.lon],Math.max(map.getZoom(),7)); showFlight(f); setPanel(false); return; }
+    setStatus(`Nessun volo trovato per “${q}” nell'area caricata`); return;
+  }
   const s=[...ships.values()].find(x=>String(x.mmsi)===q||(x.name||"").toLowerCase().includes(ql));
   if(s){ map.setView([s.lat,s.lon],Math.max(map.getZoom(),8)); showShip(s); setPanel(false); return; }
   setStatus("Cerco nelle fonti live…");
@@ -427,7 +462,7 @@ async function search(){
       }
     }
   }catch(e){}
-  setStatus(`Nessun mezzo trovato per “${q}” nell'area caricata`);
+  setStatus(`Nessuna nave trovata per “${q}” nell'area caricata`);
 }
 $("#searchBtn").onclick=search;
 $("#search").addEventListener("keydown",e=>{ if(e.key==="Enter") search(); });
@@ -501,5 +536,6 @@ document.querySelectorAll("[data-weather]").forEach(b=>b.onclick=()=>{
   scheduleWeather(0);
 });
 
+setMode(mode, false);
 refresh();
 console.info("Mappa voli e navi build",BUILD);

@@ -20,7 +20,11 @@ button:active{opacity:.75}
 .icon-btn{width:40px;height:40px;font-size:18px}
 .filters-btn{height:40px;padding:0 15px;font-weight:750;background:#ffb02e;color:#17202c;border-color:#ffb02e}
 #hiddenCount{font-size:12px}
-.panel{position:absolute;z-index:999;top:calc(78px + env(safe-area-inset-top));left:10px;right:10px;max-height:calc(100dvh - 190px);overflow:auto;border-radius:22px;padding:13px;transform-origin:top center;transition:opacity .15s ease}
+.mode-switch{position:absolute;z-index:1000;top:calc(78px + env(safe-area-inset-top));left:10px;border-radius:999px;display:flex;padding:4px;gap:4px}
+.mode-switch button{border:0;background:transparent;border-radius:999px;padding:9px 18px;font-weight:800;color:#a9bfd6;cursor:pointer}
+.mode-switch button[aria-pressed="true"]{background:#ffb02e;color:#17202c}
+.mode-switch button#modeShips[aria-pressed="true"]{background:#38d6e8}
+.panel{position:absolute;z-index:999;top:calc(132px + env(safe-area-inset-top));left:10px;right:10px;max-height:calc(100dvh - 190px);overflow:auto;border-radius:22px;padding:13px;transform-origin:top center;transition:opacity .15s ease}
 .panel.closed{opacity:0;pointer-events:none;visibility:hidden}
 .search-row{display:flex;gap:8px}
 .search-row input{min-width:0;flex:1;height:44px;border-radius:999px;border:1px solid rgba(151,197,255,.25);background:rgba(2,9,20,.82);color:#fff;padding:0 16px;font:inherit;outline:none}
@@ -61,7 +65,8 @@ button:active{opacity:.75}
 .weather-temp{background:rgba(7,18,34,.82);border:1px solid rgba(255,255,255,.2);color:#fff;border-radius:999px;padding:2px 6px;font-size:11px;font-weight:800;white-space:nowrap}
 @media(min-width:760px){
   .topbar{left:18px;right:auto;width:520px}
-  .panel{left:18px;right:auto;width:520px;top:86px}
+  .panel{left:18px;right:auto;width:520px;top:140px}
+  .mode-switch{left:18px}
   .detail{left:18px;right:auto;width:430px}
   .weatherbar{left:50%;right:auto;transform:translateX(-50%);min-width:560px;justify-content:center}
   .brand small{max-width:300px}
@@ -74,3 +79,5 @@ button:active{opacity:.75}
 
 @media(min-width:760px){.glass{backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+[hidden]{display:none!important}
