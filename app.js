@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229m";
+const BUILD = "20261229n";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -986,6 +986,72 @@ function distanceText(lat,lon){
   const km=map.distance(userLatLng,[lat,lon])/1000;
   return `<p>Distanza da te: <strong>${km<10?km.toFixed(1):Math.round(km)} km</strong></p>`;
 }
+/* ---------- Rotta come curva ortodromica liscia ----------
+   Prima: polyline origine -> posizione attuale -> destinazione, due segmenti
+   retti: se l'aereo era fuori rotta (es. Ryanair Girona->Memmingen a terra a
+   Roma) la linea faceva un angolo spezzato netto sull'aereo, come se avesse
+   volato a L. Ora: curva great-circle origine->destinazione; tratto percorso
+   pieno e restante tratteggiato solo se l'aereo è davvero vicino alla curva;
+   se è fuori rotta/a terra altrove, curva intera tratteggiata e aereo
+   separato, senza forzare la linea attraverso la sua posizione. */
+const D2R = Math.PI/180;
+function toVec(lat,lon){ const la=lat*D2R, lo=lon*D2R;
+  return [Math.cos(la)*Math.cos(lo), Math.cos(la)*Math.sin(lo), Math.sin(la)]; }
+function toLatLon(v){ return [Math.asin(clamp(v[2],-1,1))/D2R, Math.atan2(v[1],v[0])/D2R]; }
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+function norm3(a){ const l=Math.hypot(a[0],a[1],a[2])||1; return [a[0]/l,a[1]/l,a[2]/l]; }
+/* Punti slerp origine->destinazione, longitudini "srotolate" rispetto al
+   punto precedente: attraversando l'antimeridiano la curva resta continua
+   (lon oltre ±180) invece di tagliare tutta la mappa. */
+function greatCirclePoints(oLat,oLon,dLat,dLon,t0=0,t1=1){
+  const o=toVec(oLat,oLon), d=toVec(dLat,dLon);
+  const ang=Math.acos(clamp(dot3(o,d),-1,1));
+  if(ang<1e-6) return [[oLat,oLon],[dLat,dLon]];
+  const steps=clamp(Math.round(ang*6371/60), 16, 160);
+  const pts=[]; let prevLon=null;
+  for(let i=0;i<=steps;i++){
+    const t=t0+(t1-t0)*i/steps, s=Math.sin(ang);
+    const a=Math.sin((1-t)*ang)/s, b=Math.sin(t*ang)/s;
+    let [lat,lon]=toLatLon([a*o[0]+b*d[0], a*o[1]+b*d[1], a*o[2]+b*d[2]]);
+    if(prevLon!==null){ while(lon-prevLon>180) lon-=360; while(lon-prevLon<-180) lon+=360; }
+    prevLon=lon; pts.push([lat,lon]);
+  }
+  return pts;
+}
+/* Frazione percorsa e distanza dalla curva: proiezione della posizione sul
+   piano del great-circle. */
+function routeProgress(oLat,oLon,dLat,dLon,cLat,cLon){
+  const o=toVec(oLat,oLon), d=toVec(dLat,dLon), c=toVec(cLat,cLon);
+  const n=norm3(cross3(o,d)), total=Math.acos(clamp(dot3(o,d),-1,1));
+  if(total<1e-6) return {t:0, crossKm:0, totalKm:0};
+  const off=dot3(n,c);
+  const proj=norm3([c[0]-n[0]*off, c[1]-n[1]*off, c[2]-n[2]*off]);
+  const t=Math.atan2(dot3(cross3(o,proj),n), dot3(o,proj))/total;
+  return {t, crossKm:Math.abs(Math.asin(clamp(off,-1,1)))*6371, totalKm:total*6371};
+}
+function drawFlightRoute(o,d,a){
+  routeLayer.clearLayers();
+  /* Copia del mondo più vicina al centro vista (antimeridiano/worldCopyJump). */
+  const shift=360*Math.round((map.getCenter().lng-(o.longitude+d.longitude)/2)/360);
+  const oLon=o.longitude+shift, dLon=d.longitude+shift;
+  const {t,crossKm,totalKm}=routeProgress(o.latitude,oLon,d.latitude,dLon,a.lat,a.lon);
+  /* Vicino alla curva e tra origine e destinazione: percorso/restante. */
+  const onRoute = crossKm <= Math.max(120, totalKm*0.08) && t>=-0.02 && t<=1.02;
+  const base={renderer:canvasRenderer,color:"#ffb02e",weight:2.5,opacity:.9};
+  if(onRoute){
+    const tc=clamp(t,0,1);
+    if(tc>0.001) L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon,0,tc), base).addTo(routeLayer);
+    if(tc<0.999) L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon,tc,1),
+      {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
+  } else {
+    L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon),
+      {...base,dashArray:"6 7",opacity:.8}).addTo(routeLayer);
+  }
+  for(const p of [[o.latitude,oLon],[d.latitude,dLon]])
+    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:"#ffb02e",weight:2,fillColor:"#0b1526",fillOpacity:1}).addTo(routeLayer);
+  return onRoute;
+}
 async function showFlight(a){
   selected={kind:"flight",id:a.hex}; detailOpenSince=Date.now();
   const name=(a.flight||a.r||a.hex||"Volo").trim();
@@ -1004,9 +1070,9 @@ async function showFlight(a){
         const o=route.origin,d=route.destination;
         $("#routeInfo").innerHTML=`<span class="route">${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}</span><br>
           ${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}`;
-        if(o?.latitude&&d?.latitude){
-          L.polyline([[o.latitude,o.longitude],[a.lat,a.lon],[d.latitude,d.longitude]],
-            {renderer:canvasRenderer,color:"#ffb02e",weight:2,dashArray:"6 7",opacity:.85}).addTo(routeLayer);
+        if(Number.isFinite(o?.latitude)&&Number.isFinite(d?.latitude)){
+          const onRoute=drawFlightRoute(o,d,a);
+          if(!onRoute) $("#routeInfo").innerHTML+=`<br><small>Posizione attuale fuori dalla rotta diretta (scalo, diversione o rotta non aggiornata): la curva mostra il percorso diretto origine → destinazione.</small>`;
         }
       } else if(selected?.id===a.hex) $("#routeInfo").textContent="Rotta non disponibile nella banca dati.";
     }catch(e){ if(selected?.id===a.hex) $("#routeInfo").textContent="Rotta non disponibile al momento."; }

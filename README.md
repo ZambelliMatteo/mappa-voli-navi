@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229j` (visibile nel pannello filtri; asset con query `?v=20261229j` per evitare cache vecchie).
+Build corrente: `20261229n` (visibile nel pannello filtri; asset con query `?v=20261229n` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -80,3 +80,7 @@ Misure dal vivo 2026-12-29 (centro Roma, raggio 184 nm, 136-137 aerei, 3 prove):
 - **Etichette singole:** `fadeAnimation` disattivata (tile vecchie+nuove sovrapposte sdoppiavano le etichette, es. "UKRAINE UKRAINE"); base Esri con nomi paesi + reference con città, verificato sulle tile.
 - **Niente UI fantasma:** `touch-action:none` sull'app (pannello scorrevole con `pan-y`), viewport senza pinch-zoom del browser, overlay mezzi/meteo nascosti durante lo zoom (Leaflet scala il pane: sagome enormi a metà pinch) e ridisegnati nitidi a fine gesto; durante il pan il canvas trasla gratis col pane, zero ridisegni.
 - **Prestazioni:** disegno mezzi in un solo passaggio (lista+conteggi), scritture DOM solo se i conteggi cambiano, blur meteo limitato a 20 px.
+
+## Build 20261229n — rotta volo come curva ortodromica
+
+Screenshot telefono 2026-12-29: Ryanair RYR5CN Girona (GRO) → Memmingen (FMM), aereo a terra vicino a Roma, linea tratteggiata con angolo spezzato netto all'altezza dell'aereo. Causa: la rotta era disegnata come due segmenti retti origine → posizione attuale → destinazione, quindi un aereo fuori rotta (scalo/diversione o rotta adsbdb non aggiornata) produceva una "L". Ora la rotta è la curva great-circle (slerp, punti ogni ~60 km) origine → destinazione: se l'aereo è vicino alla curva (entro max(120 km, 8% della rotta)) il tratto percorso è pieno e il restante tratteggiato; se è fuori rotta la curva resta intera tratteggiata, l'aereo resta separato senza linea forzata attraverso la sua posizione e il dettaglio lo spiega. Pallini su origine/destinazione; longitudini srotolate e copia del mondo vicina al centro vista per l'antimeridiano. Per le navi non c'è una rotta origine/destinazione con coordinate (solo destinazione dichiarata AIS in testo), quindi nessuna linea da correggere.
