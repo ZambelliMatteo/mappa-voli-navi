@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229l";
+const BUILD = "20261229m";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -10,7 +10,7 @@ const canvasRenderer = L.canvas({padding:0.4});
 const map = L.map("map", {
   worldCopyJump:true, zoomControl:true, attributionControl:true,
   preferCanvas:true, renderer:canvasRenderer,
-  zoomAnimation:true, fadeAnimation:true, markerZoomAnimation:false,
+  zoomAnimation:true, fadeAnimation:false, markerZoomAnimation:false,
   inertia:true, wheelPxPerZoomLevel:90
 }).setView([28, 12], 2);
 /* Tile SEMPRE aggiornate durante gesto e zoom: con updateWhenIdle:true +
@@ -237,11 +237,16 @@ function flightRoutes(radius){
     {label:"adsb.fi via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
   ];
 }
-function countInArea(){
-  const vb = viewBounds(0.03);
-  return mode==="voli"
-    ? [...flights.values()].filter(a=>inView(a.lat,a.lon,vb)).length
-    : [...ships.values()].filter(x=>inView(x.lat,x.lon,vb)).length;
+function countInArea(respectFilters=true){
+  /* Contatore = mezzi nelle categorie attive dentro i confini ESATTI
+     della vista: coerente con ciò che si vede, niente salti da pad. */
+  const vb = map.getBounds();
+  let n = 0;
+  if(mode==="voli") for(const a of flights.values())
+    if(inView(a.lat,a.lon,vb) && (!respectFilters || activeFlights.has(a.category))) n++;
+  else for(const x of ships.values())
+    if(inView(x.lat,x.lon,vb) && (!respectFilters || activeShips.has(x.category))) n++;
+  return n;
 }
 async function loadFlights(signal){
   const z = map.getZoom(), b = viewBounds(0.12);
@@ -281,7 +286,7 @@ async function loadFlights(signal){
     renderMarkers();
     if(!firstShown && countInArea() > 0){
       firstShown = true;
-      setStatus(`✈ ${countInArea()} in quest'area · carico il resto…`);
+      setStatus("Aerei caricati · carico il resto dell'area…");
     }
   };
   const cachedData = (lat,lon) => {
@@ -398,7 +403,7 @@ function startCoverageQueue(missing, radius, militaryIds){
         }
         coverageLoaded++;
         renderMarkers(); persistFlights();
-        setStatus(`✈ ${countInArea()} in quest'area · caricamento copertura ${coverageLoaded}/${coverageTotal}…`);
+        setStatus(`Caricamento copertura mondiale ${coverageLoaded}/${coverageTotal}…`);
         break;
       }catch(e){ sourceFailed(route.label, e); }
     }
@@ -522,17 +527,30 @@ async function loadShips(signal){
 /* ---------- Sagome vettoriali per tipo, su canvas unico ----------
    Ogni sagoma è disegnata con prua verso l'alto (nord) e ruotata
    secondo rotta/prua reale. Colore = categoria, contorno scuro. */
-function shapeSize(){ const z=map.getZoom(); return z<=3?13 : z<=5?16 : z<=7?19 : 22; }
+function shapeSize(){
+  /* Sagome proporzionali allo zoom: piccole a vista larga (8-11 px,
+     niente massa illeggibile), grandi solo zoomando. Prima 16 px già
+     a zoom continentale: Europa/Iberia una massa arancione (video). */
+  const z=map.getZoom();
+  return z<=2?8 : z===3?9 : z===4?10 : z===5?11 : z===6?13 : z===7?15 : z===8?17 : z<=10?19 : 21;
+}
+function drawCap(){
+  /* Cap sagome per zoom: diradamento a vista larga, copertura ovunque
+     grazie al campione distribuito; più mezzi man mano che zoomi. */
+  const z=map.getZoom(), phone=window.innerWidth<760;
+  const caps = phone ? [800,800,1000,1300,1700,2300,3200] : [1600,1600,2000,2600,3400,4600,6500];
+  return caps[clamp(z-2,0,6)];
+}
 function drawFlightShape(ctx, cat, type, s, color){
-  const u = s/2;
+  const u = s/2, detail = s >= 12; /* sotto i 12 px solo sagoma: leggibile e veloce */
   ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
   ctx.beginPath();
   if(cat === "militari"){ /* caccia a delta */
     ctx.moveTo(0,-u); ctx.lineTo(u*.28,-u*.1); ctx.lineTo(u,u*.75); ctx.lineTo(u*.34,u*.55);
     ctx.lineTo(u*.3,u); ctx.lineTo(-u*.3,u); ctx.lineTo(-u*.34,u*.55); ctx.lineTo(-u,u*.75);
     ctx.lineTo(-u*.28,-u*.1); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,.85)";
-    ctx.beginPath(); ctx.ellipse(0,-u*.35,u*.13,u*.3,0,0,7); ctx.fill();
+    if(detail){ ctx.fillStyle = "rgba(255,255,255,.85)";
+    ctx.beginPath(); ctx.ellipse(0,-u*.35,u*.13,u*.3,0,0,7); ctx.fill(); }
   } else if(cat === "cargo"){ /* cargo tozzo, ala dritta, 4 motori */
     ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.42,-u*.7,u*.4,-u*.1);
     ctx.lineTo(u,u*.25); ctx.lineTo(u,u*.5); ctx.lineTo(u*.42,u*.42);
@@ -540,8 +558,8 @@ function drawFlightShape(ctx, cat, type, s, color){
     ctx.lineTo(-u*.75,u*1.05); ctx.lineTo(-u*.75,u); ctx.lineTo(-u*.4,u*.8);
     ctx.lineTo(-u*.42,u*.42); ctx.lineTo(-u,u*.5); ctx.lineTo(-u,u*.25); ctx.lineTo(-u*.4,-u*.1);
     ctx.quadraticCurveTo(-u*.42,-u*.7,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(2,8,18,.8)";
-    for(const x of [-.72,-.45,.45,.72]){ ctx.beginPath(); ctx.arc(u*x,u*.32,u*.1,0,7); ctx.fill(); }
+    if(detail){ ctx.fillStyle = "rgba(2,8,18,.8)";
+    for(const x of [-.72,-.45,.45,.72]){ ctx.beginPath(); ctx.arc(u*x,u*.32,u*.1,0,7); ctx.fill(); } }
   } else if(cat === "altri" && heliTypes.has((type||"").toUpperCase())){ /* elicottero */
     ctx.ellipse(0,-u*.15,u*.34,u*.55,0,0,7); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0,u*.3); ctx.lineTo(u*.12,u); ctx.lineTo(-u*.12,u); ctx.closePath(); ctx.fill(); ctx.stroke();
@@ -561,12 +579,12 @@ function drawFlightShape(ctx, cat, type, s, color){
     ctx.lineTo(-u*.6,u*1.05); ctx.lineTo(-u*.6,u); ctx.lineTo(-u*.24,u*.8);
     ctx.lineTo(-u*.27,u*.45); ctx.lineTo(-u,u*.78); ctx.lineTo(-u,u*.55); ctx.lineTo(-u*.27,-u*.05);
     ctx.quadraticCurveTo(-u*.3,-u*.65,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(255,255,255,.9)";
-    ctx.beginPath(); ctx.ellipse(0,-u*.55,u*.11,u*.2,0,0,7); ctx.fill();
+    if(detail){ ctx.fillStyle = "rgba(255,255,255,.9)";
+    ctx.beginPath(); ctx.ellipse(0,-u*.55,u*.11,u*.2,0,0,7); ctx.fill(); }
   }
 }
 function drawShipShape(ctx, cat, s, color){
-  const u = s/2;
+  const u = s/2, detail = s >= 12;
   ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
   const hull = (w, len) => {
     ctx.beginPath();
@@ -578,12 +596,14 @@ function drawShipShape(ctx, cat, s, color){
   };
   if(cat === "passeggeri"){ /* nave passeggeri/crociera: scafo lungo, sovrastrutture */
     hull(.34, 1.05);
+    if(!detail) return;
     ctx.fillStyle = "rgba(255,255,255,.92)";
     ctx.fillRect(-u*.22,-u*.45,u*.44,u*.95);
     ctx.fillStyle = "rgba(2,8,18,.75)";
     ctx.fillRect(-u*.22,-u*.45,u*.44,u*.14); ctx.fillRect(-u*.14,u*.55,u*.28,u*.2);
   } else if(cat === "cargo"){ /* portacontainer: blocchi colorati a poppa/prua */
     hull(.4, 1);
+    if(!detail) return;
     const cols = ["#f59e0b","#38bdf8","#f472b6","#a3e635"];
     for(let r=0;r<4;r++) for(let c=0;c<2;c++){
       ctx.fillStyle = cols[(r*2+c)%4];
@@ -592,13 +612,15 @@ function drawShipShape(ctx, cat, s, color){
     ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-u*.24,u*.68,u*.48,u*.2);
   } else if(cat === "petroliere"){ /* petroliera: scafo lungo, cisterne tonde */
     hull(.38, 1.08);
+    if(!detail) return;
     ctx.fillStyle = "rgba(255,255,255,.85)";
     for(const y of [-.62,-.25,.12,.49]){ ctx.beginPath(); ctx.arc(0,u*y,u*.2,0,7); ctx.fill(); ctx.stroke(); }
     ctx.fillStyle = "rgba(2,8,18,.75)"; ctx.fillRect(-u*.24,u*.8,u*.48,u*.18);
   } else if(cat === "militari"){ /* nave da guerra: scafo affilato, torretta */
     ctx.beginPath();
     ctx.moveTo(0,-u*1.1); ctx.lineTo(u*.3,-u*.2); ctx.lineTo(u*.34,u*.8); ctx.lineTo(0,u);
-    ctx.lineTo(-u*.34,u*.8); ctx.lineTo(-u*.3,-u*.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.lineTo(-u*.34,u*.8);     ctx.lineTo(-u*.3,-u*.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if(!detail) return;
     ctx.fillStyle = "rgba(255,255,255,.9)";
     ctx.beginPath(); ctx.arc(0,-u*.35,u*.17,0,7); ctx.fill();
     ctx.fillRect(-u*.2,u*.05,u*.4,u*.4);
@@ -606,16 +628,21 @@ function drawShipShape(ctx, cat, s, color){
     ctx.beginPath(); ctx.moveTo(0,-u*.35); ctx.lineTo(0,-u*.85); ctx.stroke();
   } else { /* altra imbarcazione: scafo semplice con cabina */
     hull(.36, .95);
+    if(!detail) return;
     ctx.fillStyle = "rgba(255,255,255,.9)";
     ctx.fillRect(-u*.2,-u*.1,u*.4,u*.45);
   }
 }
 /* Densità: disegna fino a migliaia di sagome; oltre, campione distribuito
    a griglia (round-robin per cella) così nessuna zona resta vuota. */
+function stableHash(str){ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))|0; return h; }
 function distributedSample(items, cap){
   if(items.length <= cap) return items;
+  /* Ordine stabile per hash id: campione uguale a ogni ridisegno
+     (niente sfarfallio) e non sbilanciato sugli hub caricati per primi. */
+  items = [...items].sort((a,b)=>stableHash(String(a.hex||a.mmsi))-stableHash(String(b.hex||b.mmsi)));
   const b = map.getBounds();
-  const cols = 48, rows = 32, cells = new Map();
+  const cols = 64, rows = 44, cells = new Map();
   for(const it of items){
     const cx = clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
     const cy = clamp(Math.floor((it.lat-b.getSouth())/(b.getNorth()-b.getSouth())*rows),0,rows-1);
@@ -636,6 +663,7 @@ function distributedSample(items, cap){
   return out;
 }
 let renderQueued = false;
+let gesturing = false; /* durante pan/pinch: contatore congelato, niente salti */
 function renderMarkers(){
   if(renderQueued) return;
   renderQueued = true;
@@ -643,39 +671,47 @@ function renderMarkers(){
 }
 function drawVehicles(){
   sizeOverlays(); /* riallinea il canvas alla vista corrente dopo pan/zoom */
-  const {ctx, canvas} = vehicleOverlay;
+  const {ctx} = vehicleOverlay;
   const size = map.getSize();
   ctx.setTransform(DPR,0,0,DPR,0,0);
   ctx.clearRect(0,0,size.x,size.y);
   drawnItems = [];
-  const b = viewBounds(0.03);
-  const s = shapeSize();
-  const cap = window.innerWidth < 760 ? 3200 : 6500;
-  if(mode === "voli"){
-    const vis = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
-    for(const a of distributedSample(vis, cap)){
-      const p = map.latLngToContainerPoint([a.lat,a.lon]);
-      ctx.save(); ctx.translate(p.x,p.y);
-      ctx.rotate(((Number.isFinite(a.track)?a.track:0))*Math.PI/180);
-      drawFlightShape(ctx, a.category, a.t, s, flightCats[a.category].color);
-      ctx.restore();
-      drawnItems.push({x:p.x,y:p.y,item:a,kind:"flight"});
+  const drawB = viewBounds(0.03), exactB = map.getBounds();
+  const s = shapeSize(), cap = drawCap();
+  /* Un solo passaggio: lista da disegnare (con margine), conteggio esatto
+     in vista e conteggi per categoria. Prima tre scansioni + DOM a ogni
+     ridisegno. */
+  const vis = [], catCounts = {};
+  let exactCount = 0;
+  const source = mode==="voli" ? flights.values() : ships.values();
+  const active = mode==="voli" ? activeFlights : activeShips;
+  for(const it of source){
+    if(!inView(it.lat,it.lon,drawB)) continue;
+    if(inView(it.lat,it.lon,exactB)){
+      catCounts[it.category] = (catCounts[it.category]||0)+1;
+      if(active.has(it.category)) exactCount++;
     }
-    updateCounts(vis.length, 0);
-  } else {
-    const vis = [...ships.values()].filter(x=>activeShips.has(x.category)&&inView(x.lat,x.lon,b));
-    for(const x of distributedSample(vis, cap)){
-      const p = map.latLngToContainerPoint([x.lat,x.lon]);
-      const hdg = Number.isFinite(x.heading) && x.heading !== 511 ? x.heading
-                : Number.isFinite(x.cog) ? x.cog : 0;
-      ctx.save(); ctx.translate(p.x,p.y);
-      ctx.rotate(hdg*Math.PI/180);
-      drawShipShape(ctx, x.category, s, shipCats[x.category].color);
-      ctx.restore();
-      drawnItems.push({x:p.x,y:p.y,item:x,kind:"ship"});
-    }
-    updateCounts(0, vis.length);
+    if(active.has(it.category)) vis.push(it);
   }
+  for(const it of distributedSample(vis, cap)){
+    const pt = map.latLngToContainerPoint([it.lat,it.lon]);
+    ctx.save(); ctx.translate(pt.x,pt.y);
+    if(mode==="voli"){
+      ctx.rotate(((Number.isFinite(it.track)?it.track:0))*Math.PI/180);
+      drawFlightShape(ctx, it.category, it.t, s, flightCats[it.category].color);
+      drawnItems.push({x:pt.x,y:pt.y,item:it,kind:"flight"});
+    } else {
+      const hdg = Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
+                : Number.isFinite(it.cog) ? it.cog : 0;
+      ctx.rotate(hdg*Math.PI/180);
+      drawShipShape(ctx, it.category, s, shipCats[it.category].color);
+      drawnItems.push({x:pt.x,y:pt.y,item:it,kind:"ship"});
+    }
+    ctx.restore();
+  }
+  /* Contatore aggiornato solo a gesto finito: durante pan/pinch resta
+     l'ultimo valore stabile invece di saltare a ogni frame/merge. */
+  if(!gesturing) updateCounts(exactCount, catCounts);
 }
 map.on("click", e=>{
   let best = null, bestD = 28;
@@ -685,16 +721,21 @@ map.on("click", e=>{
   }
   if(best) best.kind==="flight" ? showFlight(best.item) : showShip(best.item);
 });
-function updateCounts(visF, visS){
-  $(".plane-count").textContent = `✈ ${visF}`;
-  $(".ship-count").textContent = `▲ ${visS}`;
+let lastCountsKey = "";
+function updateCounts(exactCount, catCounts){
+  const key = mode+"|"+exactCount+"|"+Object.values(catCounts).join(",");
+  if(key === lastCountsKey) return; /* niente scritture DOM inutili */
+  lastCountsKey = key;
+  $(".plane-count").textContent = `✈ ${mode==="voli"?exactCount:0}`;
+  $(".ship-count").textContent = `▲ ${mode==="navi"?exactCount:0}`;
   $(".plane-count").hidden = mode !== "voli";
   $(".ship-count").hidden = mode !== "navi";
-  const b = viewBounds(0.03), fc={}, sc={};
-  if(mode==="voli") for(const a of flights.values()) if(inView(a.lat,a.lon,b)) fc[a.category]=(fc[a.category]||0)+1;
-  else for(const s of ships.values()) if(inView(s.lat,s.lon,b)) sc[s.category]=(sc[s.category]||0)+1;
-  for(const k of Object.keys(flightCats)) $("#count-flight-"+k).textContent = fc[k]||0;
-  for(const k of Object.keys(shipCats)) $("#count-ship-"+k).textContent = sc[k]||0;
+  for(const k of Object.keys(flightCats)){
+    const el = $("#count-flight-"+k); if(el) el.textContent = mode==="voli" ? (catCounts[k]||0) : el.textContent;
+  }
+  for(const k of Object.keys(shipCats)){
+    const el = $("#count-ship-"+k); if(el) el.textContent = mode==="navi" ? (catCounts[k]||0) : el.textContent;
+  }
 }
 
 /* ---------- Meteo a ZONE colorate (heatmap interpolata) ----------
@@ -725,26 +766,36 @@ function drawWeather(){
   const {cols, rows, bounds, values} = weatherData;
   /* Angoli della griglia in pixel schermo (la griglia copre l'area
      richiesta; se l'utente si è spostato, le zone restano geografiche). */
-  const nw = map.latLngToContainerPoint([bounds.north, bounds.west]);
-  const se = map.latLngToContainerPoint([bounds.south, bounds.east]);
+  /* Longitudini dei bounds riportate nella stessa "copia" del mondo
+     del centro vista: senza, oltre l'antimeridiano le zone finivano
+     fuori schermo o compresse in un rettangolo. */
+  const center = map.getCenter();
+  const shift = 360*Math.round((center.lng-(bounds.west+bounds.east)/2)/360);
+  const nw = map.latLngToContainerPoint([bounds.north, bounds.west+shift]);
+  const se = map.latLngToContainerPoint([bounds.south, bounds.east+shift]);
   const cellW = (se.x-nw.x)/cols, cellH = (se.y-nw.y)/rows;
   const layers = [];
-  if(weatherOn.has("temp")) layers.push(v=>{
+  if(weatherOn.has("temp")) layers.push(["temp", v=>{
     if(!Number.isFinite(v.temp)) return null;
-    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],150];
-  });
-  if(weatherOn.has("wind")) layers.push(v=>{
+    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],118];
+  }]);
+  if(weatherOn.has("wind")) layers.push(["wind", v=>{
     if(!Number.isFinite(v.wind)) return null;
     const c = scaleColor(windStops, v.wind); return [c[0],c[1],c[2],c[3]];
-  });
-  if(weatherOn.has("rain")) layers.push(v=>{
+  }]);
+  if(weatherOn.has("rain")) layers.push(["rain", v=>{
     if(v.snow > 0){ const a = clamp(90+v.snow*160,90,235); return [240,249,255,a]; }
     if(!(v.rain > 0)) return null;
     const t = clamp(Math.log1p(v.rain)/Math.log1p(8), 0, 1);
     return [Math.round(125-90*t), Math.round(211-90*t), 252, Math.round(110+140*t)];
-  });
-  for(const colorOf of layers){
-    const small = document.createElement("canvas");
+  }]);
+  /* Canvas piccolo per layer calcolato una volta per dataset e riusato
+     a ogni ridisegno (pan/zoom): niente ricalcolo pixel per frame. */
+  if(!weatherData.rendered) weatherData.rendered = {};
+  for(const [name, colorOf] of layers){
+    let small = weatherData.rendered[name];
+    if(!small){
+    small = document.createElement("canvas");
     small.width = cols; small.height = rows;
     const sctx = small.getContext("2d");
     const img = sctx.createImageData(cols, rows);
@@ -757,10 +808,12 @@ function drawWeather(){
       img.data[idx]=c[0]; img.data[idx+1]=c[1]; img.data[idx+2]=c[2]; img.data[idx+3]=c[3];
     });
     sctx.putImageData(img,0,0);
+    weatherData.rendered[name] = small;
+    }
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    try{ ctx.filter = `blur(${Math.max(6, Math.min(cellW,cellH)*0.55)}px)`; }catch(e){}
+    try{ ctx.filter = `blur(${clamp(Math.min(cellW,cellH)*0.55, 6, 20)}px)`; }catch(e){}
     /* Mezza cella di margine: i valori sono ai centri cella. */
     ctx.drawImage(small, nw.x-cellW/2, nw.y-cellH/2, (se.x-nw.x)+cellW, (se.y-nw.y)+cellH);
     ctx.restore();
@@ -774,20 +827,26 @@ async function loadWeather(){
   const gen = ++weatherGen, signal = weatherCtl.signal;
   $("#weatherStatus").textContent="carico…";
   const b=map.getBounds(), z=map.getZoom();
-  const cols = z<=2?24 : z<=4?22 : z<=6?18 : 14;
-  const rows = z<=2?14 : z<=4?14 : 11;
+  const cols = z<=2?28 : z<=4?26 : z<=6?22 : 16;
+  const rows = z<=2?16 : z<=4?16 : 13;
   /* Coordinate sempre valide per Open-Meteo: lat entro ±80 (oltre i
      poli il modello non ha dati utili), lon normalizzata in [-180,180]
      anche se la vista mondiale supera l'antimeridiano. */
-  const south=clamp(b.getSouth(),-80,80), north=clamp(b.getNorth(),-80,80);
-  let west=b.getWest(), east=b.getEast();
-  if(east-west >= 360){ west=-180; east=180; }
-  else { const shift=Math.floor((west+180)/360)*360; west-=shift; east-=shift;
-         if(east>180){ west-=360; east-=360; } }
+  /* Bounds ALLARGATI del 70% per lato: le zone coprono tutto lo schermo
+     e dintorni, così dopo pan/zoom non resta il rettangolo colorato
+     piccolo della vecchia vista (video) e non serve ricaricare a ogni
+     spostamento. Longitudini NON clampate nei bounds (possono superare
+     ±180): normalizzate solo nei punti API qui sotto. */
+  const latSpan = Math.max(b.getNorth()-b.getSouth(), 2), lonSpan = Math.max(b.getEast()-b.getWest(), 2);
+  const south=clamp(b.getSouth()-latSpan*0.7,-80,80), north=clamp(b.getNorth()+latSpan*0.7,-80,80);
+  let west=b.getWest()-lonSpan*0.7, east=b.getEast()+lonSpan*0.7;
+  if(east-west >= 360){ const c=map.getCenter().lng; west=c-180; east=c+180; }
   const points=[];
-  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++){
+    const lon = west+(east-west)*(i+.5)/cols;
     points.push([clamp(south+(north-south)*(j+.5)/rows,-80,80),
-                 clamp(west+(east-west)*(i+.5)/cols,-180,180)]);
+                 ((lon+540)%360)-180]);
+  }
   /* Blocchi piccoli (42 punti) a coppie, timezone=GMT e niente
      variabili inutilizzate: risposta più leggera. Verificato dal vivo
      2026-12-29: le 4 richieste mondiali da 84 punti rispondono 200 in
@@ -831,7 +890,7 @@ async function loadWeather(){
   if(gen !== weatherGen || signal.aborted) return; /* vista cambiata: scarta */
   const got = values.filter(Boolean).length;
   if(!got){ $("#weatherStatus").textContent="meteo non disponibile"; return; }
-  weatherData = {cols, rows, bounds:{south,north,west,east},
+  weatherData = {cols, rows, zoom:z, bounds:{south,north,west,east},
     values: values.map(v=>v||{temp:NaN,rain:0,snow:0,wind:NaN})};
   drawWeather();
   $("#weatherStatus").textContent = got < points.length ? "Open-Meteo (parziale)" : "Open-Meteo";
@@ -853,6 +912,17 @@ function renderWeatherLegend(){
   $("#weatherLegend").hidden = !parts.length;
 }
 function scheduleWeather(delay=500){ clearTimeout(weatherTimer); weatherTimer=setTimeout(loadWeather,delay); }
+function weatherNeedsReload(){
+  if(!weatherOn.size) return false;
+  if(!weatherData) return true;
+  if(Math.abs(map.getZoom()-weatherData.zoom) >= 2) return true;
+  const b = map.getBounds(), wb = weatherData.bounds, c = map.getCenter();
+  const shift = 360*Math.round((c.lng-(wb.west+wb.east)/2)/360);
+  if(wb.east-wb.west >= 358) return false; /* già copertura mondiale */
+  return (wb.south > -79 && b.getSouth() < wb.south+2) ||
+         (wb.north < 79 && b.getNorth() > wb.north-2) ||
+         b.getWest() < wb.west+shift+2 || b.getEast() > wb.east+shift-2;
+}
 document.querySelectorAll("[data-weather]").forEach(b=>b.onclick=()=>{
   const key=b.dataset.weather;
   weatherOn.has(key)?weatherOn.delete(key):weatherOn.add(key);
@@ -972,7 +1042,7 @@ async function refresh(){
        lo status diceva "in quest'area ✈ 40" (totale in memoria) mentre il
        contatore mostrava 0 dopo un pan in area nuova. */
     const inArea = countInArea();
-    if(!inArea){
+    if(!countInArea(false)){
       /* Area nuova senza dati (o fonti in cooldown 429): non dichiarare
          "aggiornato" a vuoto, riprova presto finché l'area si popola. */
       setStatus(mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…");
@@ -996,23 +1066,25 @@ function scheduleRefresh(delay=700){
   clearTimeout(moveDebounce);
   moveDebounce = setTimeout(()=>{ if(!paused && !document.hidden) refresh(); }, delay);
 }
+/* Gesti: durante pan il canvas nel pane trasla gratis con la mappa
+   (posizioni giuste, zero lavoro). Durante lo zoom Leaflet SCALA il
+   pane: sagome enormi/sfocate a metà pinch (video). Quindi overlay
+   nascosti durante lo zoom e ridisegnati nitidi a fine gesto;
+   contatore congelato per tutto il gesto, aggiornato una volta dopo. */
+map.on("movestart zoomstart", ()=>{ gesturing = true; });
+map.on("zoomstart", ()=>{
+  vehicleOverlay.canvas.style.opacity = "0";
+  weatherOverlay.canvas.style.opacity = "0";
+});
 map.on("moveend zoomend", ()=>{
   syncLabels();
+  vehicleOverlay.canvas.style.opacity = "1";
+  weatherOverlay.canvas.style.opacity = "1";
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
+  gesturing = false;
   renderMarkers(); drawWeather(); /* subito, dai dati già in memoria */
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
-  if(weatherOn.size) scheduleWeather(700);
-});
-/* Durante pinch/pan il canvas mezzi sta nel suo pane e Leaflet lo trasforma
-   con la mappa (posizioni giuste, sagome scalate). Ridisegno throttled
-   durante lo zoom per sagome nitide e a misura giusta, solo se i mezzi
-   visibili sono pochi abbastanza da non pesare sul telefono. */
-let gestureDrawAt = 0;
-map.on("zoom", ()=>{
-  const now = performance.now();
-  if(now - gestureDrawAt < 130 || drawnItems.length > 1500) return;
-  gestureDrawAt = now;
-  renderMarkers();
+  if(weatherNeedsReload()) scheduleWeather(400);
 });
 document.addEventListener("visibilitychange", ()=>{
   if(document.hidden){ clearTimeout(refreshTimer); if(refreshCtl) refreshCtl.abort(); }

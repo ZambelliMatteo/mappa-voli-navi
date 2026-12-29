@@ -1,5 +1,11 @@
 *{box-sizing:border-box}
-html,body,#app{height:100%;margin:0}
+html,body,#app{height:100%;margin:0;overscroll-behavior:none}
+body{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+/* Niente pinch-zoom del BROWSER sulla UI (barra sdoppiata/fantasma nel
+   video): i gesti li gestisce Leaflet sulla mappa; il pannello scorre. */
+#app{touch-action:none}
+.panel{touch-action:pan-y}
+.glass{transform:translateZ(0)}
 body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#07111f;color:#eef6ff;overflow:hidden}
 #map{position:absolute;inset:0;background:#07111f}
 .leaflet-container{font:inherit;background:#07111f}
