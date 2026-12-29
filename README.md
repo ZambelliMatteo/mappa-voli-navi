@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229s` (visibile nel pannello filtri; asset con query `?v=20261229s` per evitare cache vecchie).
+Build corrente: `20261229t` (visibile nel pannello filtri; asset con query `?v=20261229t` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -110,3 +110,7 @@ Richieste da screenshot telefono 2026-12-29: (1) barra meteo in basso **fluttuan
 Screenshot telefono 2026-12-29: Ryanair RYR64DF (EI-IJA) in volo a 4.351 m, 652 km/h, prua 12°, a 12 km da Roma, ma scheda BOD→FAO (Bordeaux→Faro). La posizione ADS-B è reale; origine/destinazione invece sono dedotte da adsbdb a partire dal callsign, e i callsign Ryanair vengono riutilizzati e i voli riprogrammati, quindi la banca dati può restituire la rotta di un altro volo (in quel caso la posizione era a circa 1.000 km dalla diretta Bordeaux–Faro). Seconda fonte gratuita valutata per verifica incrociata: hexdb.io (`api.hexdb.io`) non risponde (connessione chiusa senza dati, verificato 2026-12-29 con Origin GitHub Pages; adsbdb invece 200 con CORS `*`), quindi controllo di plausibilità locale.
 
 Logica (`routePlausibility`): distanza dalla diretta origine→destinazione, frazione percorsa, distanza da origine/destinazione, prua rispetto alla destinazione, stato a terra/in volo e velocità. Tre livelli: **plausibile** (come prima, curva che passa per l'aereo); **incerta** (fuori diretta oltre la tolleranza aerovie ma possibile diversione, o a terra in un altro aeroporto come possibile scalo: intestazione "⚠ Rotta non confermata", motivo esplicito, curva molto tenue tratteggiata); **implausibile** (oltre ~300 km dalla diretta in volo, oltre gli aeroporti, prua opposta alla destinazione in crociera lontano dagli aeroporti: intestazione "⚠ Rotta non confermata", nessuna curva disegnata, rotta dedotta solo dietro dettaglio espandibile "Mostra comunque la rotta dedotta"). In tutti i casi la scheda dichiara fonte rotta adsbdb e che origine/destinazione sono dedotte dal callsign e possono non essere aggiornate. Il livello si rivaluta a ogni refresh posizione e la scheda si aggiorna se cambia.
+
+## Build 20261229t — rotta non corretta: non si mostra affatto
+
+Su richiesta di Matteo (caso RYR64DF ancora con BOD→FAO visibile sul telefono): se il controllo di plausibilità giudica la rotta dedotta **incerta o implausibile**, la scheda mostra solo "⚠ Rotta non corretta / non disponibile" con un breve motivo. Nessun codice aeroporto, nessun nome città, nessuna curva e nessun dettaglio espandibile con la rotta dedotta. Solo le rotte plausibili mostrano origine→destinazione, curva e nota sulla fonte/deduzione dal callsign.

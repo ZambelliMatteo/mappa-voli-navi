@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229s";
+const BUILD = "20261229t";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1421,40 +1421,38 @@ function routePlausibility(o,d,a){
 function drawFlightRoute(o,d,a){
   routeLayer.clearLayers();
   const plaus=routePlausibility(o,d,a);
-  /* Rotta implausibile: nessuna curva, sarebbe fuorviante. */
-  if(plaus.level==="implausibile") return plaus;
+  /* Rotta incerta o implausibile: nessuna curva e nessun aeroporto
+     mostrato (richiesta Matteo 2026-12-29): se non è corretta, non
+     va detta affatto. Solo le rotte plausibili si disegnano. */
+  if(plaus.level!=="ok") return plaus;
   /* Copia del mondo più vicina al centro vista (antimeridiano/worldCopyJump). */
   const shift=360*Math.round((map.getCenter().lng-(o.longitude+d.longitude)/2)/360);
   const curve=routeCurve(o,d,a,shift);
-  /* Incerta: curva molto tenue e tratteggiata, non un dato certo. */
-  const faint=plaus.level==="incerta";
-  const base={renderer:canvasRenderer,color:settings.accent,weight:faint?1.8:2.5,opacity:faint?.35:.9};
-  if(curve.flown.length>=2) L.polyline(curve.flown, faint?{...base,dashArray:"3 8"}:base).addTo(routeLayer);
+  const base={renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.9};
+  if(curve.flown.length>=2) L.polyline(curve.flown, base).addTo(routeLayer);
   if(curve.remaining.length>=2)
-    L.polyline(curve.remaining, {...base,dashArray:faint?"3 8":"6 7",opacity:faint?.3:.75}).addTo(routeLayer);
+    L.polyline(curve.remaining, {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
   for(const p of [[o.latitude,curve.oLon],[d.latitude,curve.dLon]])
-    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:faint?.35:1,opacity:faint?.4:1}).addTo(routeLayer);
+    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(routeLayer);
   return plaus;
 }
-/* Scrittura unica della scheda rotta secondo plausibilità. Origine e
-   destinazione sono sempre dichiarate come dedotte dal callsign. */
+/* Scrittura unica della scheda rotta secondo plausibilità. Solo le
+   rotte plausibili mostrano origine/destinazione (dichiarate come
+   dedotte dal callsign). Incerta o implausibile: si dice solo che la
+   rotta non è corretta/non disponibile, senza codici aeroporti, nomi
+   città, curva né dettaglio espandibile (richiesta Matteo 2026-12-29). */
 function renderRouteInfo(route,o,d,plaus){
   const el=$("#routeInfo"); if(!el) return;
+  if(plaus.level!=="ok"){
+    const why=plaus.reasons.length?` (${esc(plaus.reasons.join("; "))})`:"";
+    el.innerHTML=`<span class="route route-uncertain">⚠ Rotta non corretta / non disponibile</span>
+      <br><small>La rotta dedotta dal codice volo non torna con la posizione reale${why}, quindi non la mostro.</small>`;
+    return;
+  }
   const codes=`${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}`;
   const places=`${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}`;
   const sourceNote=`<br><small>Origine/destinazione dedotte dal callsign (fonte rotta: adsbdb), non trasmesse dall'aereo: possono non essere aggiornate.</small>`;
-  if(plaus.level==="ok"){
-    el.innerHTML=`<span class="route">${codes}</span><br>${places}${sourceNote}`;
-  }else if(plaus.level==="incerta"){
-    el.innerHTML=`<span class="route route-uncertain">⚠ Rotta non confermata</span><br>
-      <span class="route route-muted">${codes}</span><br>${places}
-      <br><small>La posizione reale non torna del tutto con questa rotta (${esc(plaus.reasons.join("; "))}): curva tenue, da prendere con cautela.</small>${sourceNote}`;
-  }else{
-    el.innerHTML=`<span class="route route-uncertain">⚠ Rotta non confermata</span>
-      <br><small>La rotta dedotta dal callsign è implausibile per la posizione reale (${esc(plaus.reasons.join("; "))}): probabile callsign riutilizzato o volo riprogrammato, quindi non disegno la curva.</small>
-      <details class="route-details"><summary>Mostra comunque la rotta dedotta</summary>
-      <span class="route route-muted">${codes}</span><br>${places}${sourceNote}</details>`;
-  }
+  el.innerHTML=`<span class="route">${codes}</span><br>${places}${sourceNote}`;
 }
 /* A ogni ridisegno mezzi: se l'aereo selezionato si è mosso (nuovo dato
    ADS-B), la rotta si ridisegna subito con la stessa posizione dell'icona. */
@@ -1464,8 +1462,7 @@ function syncSelectedRoute(){
   if(!a || (a.lat===selectedRoute.lat && a.lon===selectedRoute.lon)) return;
   selectedRoute.lat=a.lat; selectedRoute.lon=a.lon;
   const plaus=drawFlightRoute(selectedRoute.o, selectedRoute.d, a);
-  /* Aggiorna la scheda solo se cambia il livello, per non chiudere
-     un eventuale dettaglio espanso a ogni refresh. */
+  /* Aggiorna la scheda solo se cambia il livello di plausibilità. */
   if(plaus.level!==selectedRoute.level){
     selectedRoute.level=plaus.level;
     renderRouteInfo(selectedRoute.route, selectedRoute.o, selectedRoute.d, plaus);
