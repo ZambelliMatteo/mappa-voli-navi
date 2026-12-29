@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229h` (visibile nel pannello filtri; asset con query `?v=20261229h` per evitare cache vecchie).
+Build corrente: `20261229i` (visibile nel pannello filtri; asset con query `?v=20261229i` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -47,4 +47,6 @@ Build corrente: `20261229h` (visibile nel pannello filtri; asset con query `?v=2
 - **Fusione dati:** se una query fallisce per rate-limit, i mezzi già noti (ultimi 12-20 minuti) restano visibili invece di svuotare la mappa.
 - Limite residuo: il raggio massimo delle fonti voli è 250 nm per query (500 nm = HTTP 400 verificato) e Open Waters AIS applica un rate-limit severo (429 verificato con query ravvicinate): a vista mondiale la copertura è ampia ma non letteralmente ogni mezzo del pianeta.
 
-Build 20261229h: copertura Americhe corretta — centri di query interlacciati per settore di longitudine (gli hub europei non riempiono più il tetto) e fallback per singolo centro tra le rotte proxy (adsb.fi in rate-limit 429 non lascia più l'America vuota; adsb.lol via corsproxy.link/site verificata 200 su New York, Chicago, Dallas, Los Angeles, Miami, San Paolo, Buenos Aires).
+Build 20261229i: copertura Americhe corretta — centri di query interlacciati per settore di longitudine (gli hub europei non riempiono più il tetto) e fallback per singolo centro tra le rotte proxy (adsb.fi in rate-limit 429 non lascia più l'America vuota; adsb.lol via corsproxy.link/site verificata 200 su New York, Chicago, Dallas, Los Angeles, Miami, San Paolo, Buenos Aires).
+
+Build 20261229i: Sud America garantito — causa del buco trovata simulando il caricamento mondiale dal vivo (2026-12-29): i proxy CORS danno 429 dopo ~6 richieste/minuto; con ordine centri fisso e cache 60 s il budget andava sempre ai primi centri (Nord America/Europa) e la coda, Sud America incluso, non veniva mai raggiunta (simulazione: 6 centri ok, poi 429 su entrambe le rotte adsb.lol, 0 aerei sudamericani su 1.335 totali). Ora i centri sudamericani (San Paolo, Rio, Buenos Aires, Santiago, Lima, Bogotà, Manaus, Caracas) sono interrogati per primi a vista mondiale e Americhe — verificati 200 in testa alla coda: San Paolo 113, Rio 96, Buenos Aires 19, Santiago 5, Lima 1, Bogotà/Manaus/Caracas 0 (copertura ricevitori ADS-B scarsa lì) — l'ordine degli altri centri ruota a ogni refresh, la cache voli è 3 minuti (i centri già scaricati non consumano budget) e c'è un budget di 12 centri di rete per refresh: la copertura si accumula tra refresh invece di restare vuota in coda.

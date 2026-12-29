@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229h";
+const BUILD = "20261229i";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -120,8 +120,14 @@ const hubs = [
   [25,55],[24,47],[19,73],[13,80],[28,77],[1,104],[13,101],[35,139],[37,127],[31,121],[22,114],
   [-33,151],[-37,175],[-27,153],[40,-74],[34,-118],[41,-87],[29,-95],[43,-79],[49,-123],[61,-150],
   [19,-99],[-23,-46],[-34,-58],[-12,-77],[4,-74],[6,3],[-26,28],[30,31],[33,-7],[55,37],[64,-21],
-  [21,-157],[35,-106],[39,-98],[45,-75],[26,-80],[47,-122],[37,-122],[-6,107],[3,102],[23,90]
+  [21,-157],[35,-106],[39,-98],[45,-75],[26,-80],[47,-122],[37,-122],[-6,107],[3,102],[23,90],
+  [-22.9,-43.2],[-33.4,-70.7],[-3.1,-60],[10.5,-66.9]
 ];
+/* Centri sudamericani GARANTITI: interrogati per primi a ogni refresh
+   (se dentro l'area visibile). Verificato dal vivo 2026-12-29 via
+   adsb.lol/proxy: San Paolo 111-112 aerei, Rio 90-91, Buenos Aires 19,
+   Santiago 7, Lima 1, Bogotà 1, Manaus/Caracas 0 (copertura ricevitori). */
+const guaranteedCenters = [[-23,-46],[-22.9,-43.2],[-34,-58],[-33.4,-70.7],[-12,-77],[4,-74],[-3.1,-60],[10.5,-66.9]];
 /* Centri di query distribuiti su TUTTA l'area visibile: griglia regolare
    (passo ~raggio query) + hub reali, con tetto per zoom e richieste in
    parallelo a gruppi. Così anche a vista mondiale/continentale la mappa
@@ -141,10 +147,13 @@ function queryCenters(){
   cols = clamp(cols, 1, Math.max(1, Math.ceil(wDeg/5.5)));
   const out = [];
   const minDist = 420000;
-  const push = (lat,lon)=>{
+  const push = (lat,lon,force=false)=>{
     if(out.length >= cap) return;
-    if(out.every(q=>map.distance(q,[lat,lon]) > minDist)) out.push([lat,lon]);
+    if(force || out.every(q=>map.distance(q,[lat,lon]) > minDist)) out.push([lat,lon]);
   };
+  /* Sud America per primo, senza filtro distanza (San Paolo/Rio distano
+     ~360 km: col minDist Rio veniva scartata). */
+  for(const p of guaranteedCenters) if(inView(p[0],p[1],b)) push(p[0],p[1],true);
   /* Hub reali dentro l'area, INTERLACCIATI per settore di longitudine
      (Americhe/Atlantico-Europa/Asia-Pacifico a rotazione): prima gli hub
      europei riempivano il tetto e le Americhe restavano scoperte. */
@@ -181,9 +190,24 @@ function classifyFlight(a, militaryIds){
   return "altri";
 }
 const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
+let centerRotation = 0;
 async function loadFlights(signal){
   const z = map.getZoom(), b = viewBounds(0.12);
-  const centers = queryCenters();
+  /* Rotazione dell'ordine centri a ogni refresh (i garantiti sudamericani
+     restano in testa): i proxy CORS danno 429 dopo ~6 richieste/minuto
+     (verificato dal vivo 2026-12-29 simulando il caricamento mondiale:
+     6 centri ok, poi 429 su entrambe le rotte adsb.lol). Con ordine fisso
+     e cache 60 s il budget andava sempre ai primi centri (Nord America/
+     Europa) e la coda — Sud America incluso — non veniva MAI raggiunta.
+     Cache 3 min: i centri già scaricati non consumano budget, così a ogni
+     refresh il budget va ai centri mancanti e la copertura si accumula
+     (fusione 12 min sotto). */
+  const all = queryCenters();
+  const isGuaranteed = p => guaranteedCenters.some(g=>g[0]===p[0]&&g[1]===p[1]);
+  const head = all.filter(isGuaranteed), rest = all.filter(p=>!isGuaranteed(p));
+  const off = rest.length ? centerRotation % rest.length : 0;
+  centerRotation += 9;
+  const centers = [...head, ...rest.slice(off), ...rest.slice(0,off)];
   const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
   if(z <= 6){
@@ -193,7 +217,7 @@ async function loadFlights(signal){
       corsProxy("corsproxy.site", "https://api.adsb.lol/v2/mil")
     ]){
       try{
-        const mil = await fetchJson(url, 9000, signal, 60000);
+        const mil = await fetchJson(url, 9000, signal, 300000);
         for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
         if(militaryIds.size) break;
       }catch(e){ if(signal.aborted) throw e; errors++; }
@@ -216,12 +240,23 @@ async function loadFlights(signal){
      (adsb.fi 429 verificato 2026-12-29), i centri mancanti non venivano
      mai riprovati e l'America restava vuota. Ora ogni centro prova le
      rotte in ordine finché una risponde; cooldown su 429 per rotta. */
-  const jobs = centers.map(([lat,lon]) => async () => {
-    for(const route of routes){
+  /* Budget di rete per refresh: max 12 centri scaricati davvero (i hit
+     di cache sono gratis); oltre, i centri restano ai dati fusi e al
+     refresh successivo, con ordine ruotato. Niente martellamento 429. */
+  let networkOk = 0;
+  const jobs = centers.map(([lat,lon], idx) => async () => {
+    /* Le due rotte adsb.lol si alternano come prima scelta per centro:
+       il budget rate-limit si spalma sui due proxy. */
+    const ordered = idx % 2 ? [routes[1], routes[0], routes[2], routes[3]] : routes;
+    for(const route of ordered){
       if(!sourceReady(route.label)) continue;
+      const url = route.url(lat,lon);
+      const hit = fetchCache.get(url);
+      const cached = hit && Date.now()-hit.t < 180000;
+      if(!cached && networkOk >= 12) return;
       try{
-        const data = await fetchJson(route.url(lat,lon), 12000, signal, 60000);
-        sourceOk(route.label); ok++;
+        const data = await fetchJson(url, 12000, signal, 180000);
+        sourceOk(route.label); ok++; if(!cached) networkOk++;
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
           found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
@@ -230,7 +265,7 @@ async function loadFlights(signal){
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
     }
   });
-  await inBatches(jobs, 3, signal);
+  await inBatches(jobs, 2, signal);
   /* Fusione con i dati precedenti: se una query fallisce (rate-limit),
      i mezzi già noti restano visibili invece di svuotare la mappa. */
   const cutoff = Date.now() - 12*60*1000;
