@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229q";
+const BUILD = "20261229r";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1217,6 +1217,34 @@ $("#pauseBtn").onclick=()=>{
   $("#pauseBtn").title=paused?"Riprendi aggiornamenti":"Pausa aggiornamenti";
   setStatus(paused?"Aggiornamenti in pausa":"Aggiornamenti ripresi");
   if(!paused) scheduleRefresh(0); else clearTimeout(refreshTimer);
+};
+/* Pulsante ⟳: aggiornamento manuale immediato di mezzi (area visibile)
+   e meteo attivo, con feedback rotazione. Cache breve svuotata, così
+   arrivano dati freschi e non quelli di 3 minuti fa; vista e zoom NON
+   vengono toccati. Se era in pausa, riprende anche gli aggiornamenti. */
+let manualRefreshing = false;
+$("#refreshBtn").onclick = async ()=>{
+  if(manualRefreshing) return;
+  manualRefreshing = true;
+  const btn = $("#refreshBtn");
+  btn.classList.add("refreshing"); btn.disabled = true; btn.setAttribute("aria-busy","true");
+  if(paused){
+    paused = false;
+    $("#pauseBtn").textContent = "Ⅱ"; $("#pauseBtn").title = "Pausa aggiornamenti";
+  }
+  clearTimeout(refreshTimer); clearTimeout(moveDebounce); clearTimeout(weatherTimer);
+  emptyRetries = 0;
+  fetchCache.clear();
+  setStatus("Aggiorno i dati…");
+  const started = Date.now();
+  try{
+    await Promise.allSettled([refresh(), weatherOn.size ? loadWeather() : Promise.resolve()]);
+  }finally{
+    const wait = 650 - (Date.now() - started); /* rotazione visibile anche se veloce */
+    if(wait > 0) await sleep(wait);
+    btn.classList.remove("refreshing"); btn.disabled = false; btn.removeAttribute("aria-busy");
+    manualRefreshing = false;
+  }
 };
 $("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
 function setStatus(text){ if(gesturing) return; /* niente testo/contatore che cambia durante pan/pinch */ $("#status").textContent=text; }

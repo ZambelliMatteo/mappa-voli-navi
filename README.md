@@ -14,7 +14,7 @@ Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e met
 - Ricerca per numero di volo, registrazione, nome nave o MMSI.
 - Dettaglio mezzo al tocco; per molti voli anche compagnia e rotta da adsbdb.
 - Posizione utente via geolocalizzazione del browser, con pulsante per centrarsi.
-- Barra meteo fissa in basso con **zone colorate interpolate** (heatmap su canvas da griglia Open-Meteo densa sull'area visibile, fino a 24×14 punti): Vento = zone per intensità con legenda km/h, Pioggia = zone azzurre/blu per intensità e bianche per la neve, Temperatura = gradiente blu freddo → rosso caldo con legenda °C. Niente frecce né etichette sparse.
+- Barra meteo fluttuante in basso (staccata dal bordo, sopra attribution e safe-area) con **zone colorate interpolate** (heatmap su canvas da griglia Open-Meteo densa sull'area visibile, fino a 24×14 punti): Vento = zone per intensità con legenda km/h, Pioggia = zone azzurre/blu per intensità e bianche per la neve, Temperatura = gradiente blu freddo → rosso caldo con legenda °C. Niente frecce né etichette sparse.
 - L'aggiornamento dati aggiorna solo i marker: non ricentra la mappa e non perde zoom o spostamento mentre ci si muove.
 
 ## Fonti e limiti onesti della versione statica
@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229p` (visibile nel pannello filtri; asset con query `?v=20261229p` per evitare cache vecchie).
+Build corrente: `20261229r` (visibile nel pannello filtri; asset con query `?v=20261229r` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -100,3 +100,7 @@ Correzioni: meteo composto una sola volta per dataset+layer attivi in un unico c
 ## Build 20261229q — impostazioni personali WARadar
 
 Pulsante ⚙ Impostazioni nella barra: avatar account da galleria o foto (input `accept="image/*"`, foto con `capture="environment"` su mobile; ritaglio quadrato centrale, ridimensionamento canvas max 256 px, JPEG compresso, ripiego 160 px se la quota localStorage non basta), nome account mostrato in barra, colore accento (palette + colore libero, applicato a UI e rotta), tema interfaccia (Scuro/Blu notte/Verde bosco/Chiaro), font (sistema, arrotondato, serif, monospazio, Poppins e Space Grotesk da Google Fonts caricati solo se scelti, con fallback), dimensione sagome ×0,70–1,50, animazioni on/off, unità velocità km/h o nodi, modalità e layer meteo predefiniti all'avvio, ripristino impostazioni. Tutto persistente in localStorage con chiave versionata `waradar-settings-v1` e ripristinato prima del primo disegno tramite script inline in `<head>` (niente flash): avatar, nome e preferenze restano solo su questo dispositivo/browser, nessuna trasmissione a server; cancellando i dati del browser si perdono.
+
+## Build 20261229r — barra meteo fluttuante e pulsante aggiorna
+
+Richieste da screenshot telefono 2026-12-29: (1) barra meteo in basso **fluttuante**, leggermente più in alto — staccata dal bordo inferiore (24 px + safe-area, sopra l'attribution), margini laterali 14 px, angoli più tondi e ombra marcata; scheda dettaglio e legenda meteo sollevate di conseguenza (96/92 px) così non vengono coperte. (2) Pulsante **⟳ Aggiorna** nella barra superiore: refresh manuale immediato dei mezzi nell'area visibile e del meteo attivo, con icona che ruota e stato "Aggiorno i dati…" durante il caricamento; svuota la cache breve (dati freschi, non quelli di 3 minuti fa), non tocca vista/zoom e, se era in pausa, riprende anche gli aggiornamenti automatici. (3) Barra superiore responsive a 390 px: avatar con pallino live sovrapposto, nome+stato su una riga con ellissi, contatore sotto il nome WARadar, icone compatte (posizione, pausa, aggiorna, ⚙) e Filtri — tutto visibile senza tagli (breakpoint extra a 380 px).

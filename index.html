@@ -24,7 +24,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261229q">
+  <link rel="stylesheet" href="style.css?v=20261229r">
 </head>
 <body>
   <main id="app">
@@ -35,12 +35,13 @@
         <img id="accountAvatar" class="account-avatar" alt="" hidden><span id="accountInitial" class="account-avatar account-initial" aria-hidden="true">W</span><span class="live-dot" aria-hidden="true"></span>
         <div>
           <strong><span class="app-name">WARadar</span> <span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
-          <small id="accountName" class="account-name" hidden></small><small id="status">Caricamento dati reali…</small>
+          <small class="brand-sub"><span id="accountName" class="account-name" hidden></span><span id="status">Caricamento dati reali…</span></small>
         </div>
       </div>
       <div class="top-actions">
         <button id="locateBtn" class="icon-btn" type="button" title="Centra sulla mia posizione" aria-label="Centra sulla mia posizione">◎</button>
         <button id="pauseBtn" class="icon-btn" type="button" title="Pausa aggiornamenti" aria-label="Pausa aggiornamenti">Ⅱ</button>
+        <button id="refreshBtn" class="icon-btn refresh-btn" type="button" title="Aggiorna ora i dati" aria-label="Aggiorna ora i dati"><span class="refresh-icon" aria-hidden="true">⟳</span></button>
         <button id="settingsBtn" class="icon-btn" type="button" title="Impostazioni" aria-label="Impostazioni" aria-expanded="false">⚙</button>
         <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false">Filtri <span id="hiddenCount"></span></button>
       </div>
@@ -78,7 +79,7 @@
         perché quelle fonti non inviano header CORS; l'area visibile carica per prima.
         Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano. Meteo a zone interpolate da griglia Open-Meteo (non radar).
       </p>
-      <p class="build">WARadar · Build 20261229q · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+      <p class="build">WARadar · Build 20261229r · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
     </section>
 
     <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni">
@@ -150,6 +151,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261229q"></script>
+  <script defer src="app.js?v=20261229r"></script>
 </body>
 </html>
