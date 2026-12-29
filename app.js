@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229p";
+const BUILD = "20261229q";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -117,6 +117,148 @@ let weatherData = null; /* {cols,rows,bounds,values:[{temp,rain,snow,wind}]} */
 let weatherTimer = null, refreshTimer = null, moveDebounce = null, emptyRetries = 0;
 let refreshGen = 0, refreshCtl = null;
 let drawnItems = []; /* {x,y,item,kind} per hit-test al tocco */
+/* ---------- Impostazioni personali (solo browser) ----------
+   Avatar/nome/colori/font/preferenze in localStorage con chiave
+   versionata: al ritorno il sito ricorda tutto, senza server.
+   L'applicazione visiva iniziale avviene anche da script inline in
+   <head> (prima del primo disegno, niente flash). */
+const SETTINGS_KEY = "waradar-settings-v1";
+const FONT_STACKS = {
+  system:'Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+  rounded:'ui-rounded,"SF Pro Rounded",system-ui,sans-serif',
+  serif:'Georgia,"Times New Roman",serif',
+  mono:'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+  poppins:'Poppins,system-ui,sans-serif',
+  grotesk:'"Space Grotesk",system-ui,sans-serif'
+};
+const GOOGLE_FONTS = {poppins:"Poppins:wght@400;700;800", grotesk:"Space+Grotesk:wght@400;700"};
+const DEFAULT_SETTINGS = {name:"", avatar:"", accent:"#ffb02e", theme:"dark", font:"system",
+  fontFamily:FONT_STACKS.system, shapeScale:1, animations:true, units:"kmh",
+  defaultMode:"voli", defaultWeather:[]};
+let settings = {...DEFAULT_SETTINGS};
+try{ const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)||"null");
+  if(saved && typeof saved==="object") settings = {...DEFAULT_SETTINGS, ...saved};
+}catch(e){}
+if(settings.defaultMode==="voli" || settings.defaultMode==="navi") mode = settings.defaultMode;
+function saveSettings(){
+  try{ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; }
+  catch(e){ const m=$("#settingsMsg"); if(m) m.textContent="Memoria del browser piena: riduci o rimuovi l'avatar."; return false; }
+}
+function loadGoogleFont(key){
+  if(!GOOGLE_FONTS[key] || document.querySelector(`link[data-gfont="${key}"]`)) return;
+  const l=document.createElement("link"); l.rel="stylesheet"; l.dataset.gfont=key;
+  l.href=`https://fonts.googleapis.com/css2?family=${GOOGLE_FONTS[key]}&display=swap`;
+  document.head.appendChild(l);
+}
+function applySettings(){
+  const r=document.documentElement;
+  r.style.setProperty("--accent", settings.accent);
+  r.dataset.theme=settings.theme;
+  settings.fontFamily=FONT_STACKS[settings.font]||FONT_STACKS.system;
+  r.style.setProperty("--font", settings.fontFamily);
+  r.classList.toggle("no-anim", !settings.animations);
+  map.options.zoomAnimation=settings.animations;
+  loadGoogleFont(settings.font);
+  const initial=(settings.name.trim()[0]||"W").toUpperCase();
+  for(const [img,ini] of [["#accountAvatar","#accountInitial"],["#settingsAvatar","#settingsInitial"]]){
+    const i=$(img), n=$(ini); if(!i||!n) continue;
+    if(settings.avatar){ i.src=settings.avatar; i.hidden=false; n.hidden=true; }
+    else { i.hidden=true; i.removeAttribute("src"); n.hidden=false; n.textContent=initial; }
+  }
+  const nm=$("#accountName");
+  nm.textContent=settings.name.trim(); nm.hidden=!settings.name.trim();
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content",
+    settings.theme==="light" ? "#f8fbff" : "#07111f");
+}
+function syncSettingsUI(){
+  $("#setName").value=settings.name;
+  $("#setAccent").value=settings.accent;
+  $("#setTheme").value=settings.theme;
+  $("#setFont").value=settings.font;
+  $("#setShapeScale").value=settings.shapeScale;
+  $("#shapeScaleVal").textContent="×"+Number(settings.shapeScale).toFixed(2);
+  $("#setAnimations").checked=settings.animations;
+  $("#setUnits").value=settings.units;
+  $("#setDefaultMode").value=settings.defaultMode;
+  document.querySelectorAll("[data-set-weather]").forEach(c=>c.checked=settings.defaultWeather.includes(c.dataset.setWeather));
+  document.querySelectorAll("#accentSwatches button").forEach(b=>
+    b.classList.toggle("active", b.dataset.color.toLowerCase()===settings.accent.toLowerCase()));
+}
+function updateSetting(patch, redraw=false){
+  settings={...settings, ...patch}; applySettings(); syncSettingsUI(); saveSettings();
+  if(redraw){ spriteCache.clear(); renderMarkers(true); }
+}
+/* Avatar: ritaglio quadrato centrale, max 256px, JPEG compresso.
+   Se la quota localStorage non basta, riprova a 160px. */
+async function processAvatar(file){
+  const msg=$("#settingsMsg"); msg.textContent="";
+  try{
+    const bmp=await createImageBitmap(file);
+    for(const size of [256,160]){
+      const c=document.createElement("canvas"); c.width=c.height=size;
+      const ctx=c.getContext("2d"), side=Math.min(bmp.width,bmp.height);
+      ctx.drawImage(bmp,(bmp.width-side)/2,(bmp.height-side)/2,side,side,0,0,size,size);
+      const data=c.toDataURL("image/jpeg",0.82);
+      const prev=settings.avatar; settings.avatar=data;
+      if(saveSettings()){ applySettings(); msg.textContent="Avatar salvato su questo dispositivo."; return; }
+      settings.avatar=prev;
+    }
+    msg.textContent="Immagine troppo pesante per la memoria del browser.";
+  }catch(e){ msg.textContent="Immagine non leggibile: provane un'altra."; }
+}
+function initSettings(){
+  const sw=$("#accentSwatches");
+  for(const color of ["#ffb02e","#38d6e8","#2ee59d","#ff5c7a","#c084fc","#60a5fa","#facc15","#ffffff"]){
+    const b=document.createElement("button"); b.type="button"; b.dataset.color=color;
+    b.style.background=color; b.title=color; b.setAttribute("aria-label","Accento "+color);
+    b.onclick=()=>updateSetting({accent:color});
+    sw.appendChild(b);
+  }
+  const panelEl=$("#settingsPanel"), btn=$("#settingsBtn");
+  const setOpen=open=>{ panelEl.classList.toggle("closed",!open);
+    btn.setAttribute("aria-expanded",String(open)); if(open) setPanel(false); };
+  btn.onclick=()=>setOpen(panelEl.classList.contains("closed"));
+  $("#avatarGalleryBtn").onclick=()=>$("#avatarGallery").click();
+  $("#avatarPhotoBtn").onclick=()=>$("#avatarPhoto").click();
+  for(const id of ["#avatarGallery","#avatarPhoto"])
+    $(id).onchange=e=>{ const f=e.target.files?.[0]; if(f) processAvatar(f); e.target.value=""; };
+  $("#avatarRemoveBtn").onclick=()=>updateSetting({avatar:""});
+  $("#setName").oninput=e=>updateSetting({name:e.target.value});
+  $("#setAccent").oninput=e=>updateSetting({accent:e.target.value});
+  $("#setTheme").onchange=e=>updateSetting({theme:e.target.value});
+  $("#setFont").onchange=e=>updateSetting({font:e.target.value});
+  $("#setShapeScale").oninput=e=>updateSetting({shapeScale:Number(e.target.value)},true);
+  $("#setAnimations").onchange=e=>updateSetting({animations:e.target.checked});
+  $("#setUnits").onchange=e=>updateSetting({units:e.target.value});
+  $("#setDefaultMode").onchange=e=>{ updateSetting({defaultMode:e.target.value});
+    if(mode!==e.target.value) setMode(e.target.value); };
+  document.querySelectorAll("[data-set-weather]").forEach(c=>c.onchange=()=>{
+    const list=[...document.querySelectorAll("[data-set-weather]:checked")].map(x=>x.dataset.setWeather);
+    updateSetting({defaultWeather:list}); applyDefaultWeather();
+  });
+  $("#settingsReset").onclick=()=>{
+    settings={...DEFAULT_SETTINGS};
+    try{ localStorage.removeItem(SETTINGS_KEY); }catch(e){}
+    applySettings(); syncSettingsUI(); spriteCache.clear(); renderMarkers(true);
+    $("#settingsMsg").textContent="Impostazioni ripristinate.";
+  };
+  applySettings(); syncSettingsUI();
+}
+function applyDefaultWeather(){
+  for(const key of ["wind","rain","temp"]){
+    const want=settings.defaultWeather.includes(key);
+    if(want) weatherOn.add(key); else weatherOn.delete(key);
+    document.querySelector(`[data-weather="${key}"]`)?.setAttribute("aria-pressed",String(want));
+  }
+  renderWeatherLegend();
+  if(weatherOn.size) scheduleWeather(0); else { weatherData=null; drawWeather(); }
+}
+function fmtSpeed(kn, digits=0){
+  if(!Number.isFinite(kn)) return "—";
+  return settings.units==="kn" ? Number(kn).toFixed(digits)+" nodi"
+                               : Math.round(kn*1.852)+" km/h";
+}
+
 
 /* Cache breve per URL: tornare su un'area appena vista non riscarica. */
 const fetchCache = new Map();
@@ -545,7 +687,7 @@ function shapeSize(){
      niente massa illeggibile), grandi solo zoomando. Prima 16 px già
      a zoom continentale: Europa/Iberia una massa arancione (video). */
   const z=map.getZoom();
-  return z<=2?8 : z===3?9 : z===4?10 : z===5?11 : z===6?13 : z===7?15 : z===8?17 : z<=10?19 : 21;
+  return Math.round((z<=2?8 : z===3?9 : z===4?10 : z===5?11 : z===6?13 : z===7?15 : z===8?17 : z<=10?19 : 21) * settings.shapeScale);
 }
 let capFactor = 1, drawEmaMs = 0; /* cap adattivo alle prestazioni reali */
 function drawCap(){
@@ -1189,12 +1331,12 @@ function drawFlightRoute(o,d,a){
   /* Copia del mondo più vicina al centro vista (antimeridiano/worldCopyJump). */
   const shift=360*Math.round((map.getCenter().lng-(o.longitude+d.longitude)/2)/360);
   const curve=routeCurve(o,d,a,shift);
-  const base={renderer:canvasRenderer,color:"#ffb02e",weight:2.5,opacity:.9};
+  const base={renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.9};
   if(curve.flown.length>=2) L.polyline(curve.flown, base).addTo(routeLayer);
   if(curve.remaining.length>=2)
     L.polyline(curve.remaining, {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
   for(const p of [[o.latitude,curve.oLon],[d.latitude,curve.dLon]])
-    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:"#ffb02e",weight:2,fillColor:"#0b1526",fillOpacity:1}).addTo(routeLayer);
+    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1}).addTo(routeLayer);
   return curve.onRoute;
 }
 /* A ogni ridisegno mezzi: se l'aereo selezionato si è mosso (nuovo dato
@@ -1221,7 +1363,7 @@ async function showFlight(a){
   body.innerHTML=`<h2>✈ ${esc(name)}</h2>
     <p>${esc(flightCats[a.category].label)} · ${esc(a.t||"tipo non noto")} · ${esc(a.r||"registrazione non nota")}</p>
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
-    · Velocità: <strong>${Number.isFinite(a.gs)?Math.round(a.gs*1.852)+" km/h":"—"}</strong>
+    · Velocità: <strong>${fmtSpeed(a.gs)}</strong>
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
     ${distanceText(a.lat,a.lon)}<p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>`;
   $("#detail").hidden=false;
@@ -1256,7 +1398,7 @@ function showShip(s){
   routeLayer.clearLayers();
   $("#detailBody").innerHTML=`<h2>▲ ${esc(s.name||("MMSI "+s.mmsi))}</h2>
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
-    <p>Velocità: <strong>${Number.isFinite(s.sog)?Number(s.sog).toFixed(1)+" nodi":"—"}</strong>
+    <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong>
     ${s.destination?`· Destinazione dichiarata: <strong>${esc(s.destination)}</strong>`:""}</p>
     ${distanceText(s.lat,s.lon)}<p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>`;
@@ -1397,6 +1539,8 @@ const onViewportChange = ()=>{
 window.addEventListener("orientationchange", onViewportChange);
 if(window.visualViewport) window.visualViewport.addEventListener("resize", onViewportChange);
 
+initSettings();
 setMode(mode, false);
+if(settings.defaultWeather.length) applyDefaultWeather();
 refresh();
 console.info("WARadar build",BUILD);

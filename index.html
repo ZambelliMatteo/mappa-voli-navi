@@ -13,7 +13,18 @@
   <link rel="preconnect" href="https://corsproxy.link" crossorigin>
   <link rel="preconnect" href="https://corsproxy.site" crossorigin>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=20261229p">
+  <script>
+  /* Impostazioni personali ripristinate PRIMA del primo disegno (niente flash):
+     solo localStorage su questo dispositivo, nessun server. */
+  try{var _s=JSON.parse(localStorage.getItem("waradar-settings-v1")||"{}");
+    var _r=document.documentElement;
+    if(_s.accent)_r.style.setProperty("--accent",_s.accent);
+    if(_s.theme)_r.dataset.theme=_s.theme;
+    if(_s.fontFamily)_r.style.setProperty("--font",_s.fontFamily);
+    if(_s.animations===false)_r.classList.add("no-anim");
+  }catch(e){}
+  </script>
+  <link rel="stylesheet" href="style.css?v=20261229q">
 </head>
 <body>
   <main id="app">
@@ -21,15 +32,16 @@
 
     <header class="topbar glass">
       <div class="brand">
-        <span class="live-dot" aria-hidden="true"></span>
+        <img id="accountAvatar" class="account-avatar" alt="" hidden><span id="accountInitial" class="account-avatar account-initial" aria-hidden="true">W</span><span class="live-dot" aria-hidden="true"></span>
         <div>
           <strong><span class="app-name">WARadar</span> <span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
-          <small id="status">Caricamento dati reali…</small>
+          <small id="accountName" class="account-name" hidden></small><small id="status">Caricamento dati reali…</small>
         </div>
       </div>
       <div class="top-actions">
         <button id="locateBtn" class="icon-btn" type="button" title="Centra sulla mia posizione" aria-label="Centra sulla mia posizione">◎</button>
         <button id="pauseBtn" class="icon-btn" type="button" title="Pausa aggiornamenti" aria-label="Pausa aggiornamenti">Ⅱ</button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="Impostazioni" aria-label="Impostazioni" aria-expanded="false">⚙</button>
         <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false">Filtri <span id="hiddenCount"></span></button>
       </div>
     </header>
@@ -66,7 +78,61 @@
         perché quelle fonti non inviano header CORS; l'area visibile carica per prima.
         Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano. Meteo a zone interpolate da griglia Open-Meteo (non radar).
       </p>
-      <p class="build">WARadar · Build 20261229p · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+      <p class="build">WARadar · Build 20261229q · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+    </section>
+
+    <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni">
+      <h2>Impostazioni</h2>
+      <div class="set-row account-row">
+        <img id="settingsAvatar" class="settings-avatar" alt="" hidden>
+        <span id="settingsInitial" class="settings-avatar account-initial" aria-hidden="true">W</span>
+        <div class="set-actions">
+          <button id="avatarGalleryBtn" type="button">🖼 Galleria</button>
+          <button id="avatarPhotoBtn" type="button">📷 Foto</button>
+          <button id="avatarRemoveBtn" type="button">Rimuovi</button>
+        </div>
+        <input id="avatarGallery" type="file" accept="image/*" hidden>
+        <input id="avatarPhoto" type="file" accept="image/*" capture="environment" hidden>
+      </div>
+      <label class="set-label">Nome account
+        <input id="setName" type="text" maxlength="40" placeholder="Il tuo nome" autocomplete="name">
+      </label>
+      <div class="set-label">Colore accento
+        <div class="swatches" id="accentSwatches"></div>
+        <label class="inline-label">Colore libero <input id="setAccent" type="color" value="#ffb02e"></label>
+      </div>
+      <label class="set-label">Tema
+        <select id="setTheme">
+          <option value="dark">Scuro</option><option value="midnight">Blu notte</option>
+          <option value="forest">Verde bosco</option><option value="light">Chiaro (interfaccia)</option>
+        </select>
+      </label>
+      <label class="set-label">Font
+        <select id="setFont">
+          <option value="system">Sistema</option><option value="rounded">Arrotondato</option>
+          <option value="serif">Serif classico</option><option value="mono">Monospazio</option>
+          <option value="poppins">Poppins (Google Fonts)</option>
+          <option value="grotesk">Space Grotesk (Google Fonts)</option>
+        </select>
+      </label>
+      <label class="set-label">Dimensione sagome <span id="shapeScaleVal"></span>
+        <input id="setShapeScale" type="range" min="0.7" max="1.5" step="0.05">
+      </label>
+      <label class="set-check"><input id="setAnimations" type="checkbox"> Animazioni</label>
+      <label class="set-label">Unità velocità
+        <select id="setUnits"><option value="kmh">km/h</option><option value="kn">nodi</option></select>
+      </label>
+      <label class="set-label">Modalità all'avvio
+        <select id="setDefaultMode"><option value="voli">✈ Voli</option><option value="navi">▲ Navi</option></select>
+      </label>
+      <div class="set-label">Meteo all'avvio
+        <label class="set-check"><input type="checkbox" data-set-weather="wind"> Vento</label>
+        <label class="set-check"><input type="checkbox" data-set-weather="rain"> Pioggia</label>
+        <label class="set-check"><input type="checkbox" data-set-weather="temp"> Temperatura</label>
+      </div>
+      <p class="limits">Avatar, nome e preferenze restano solo su questo dispositivo/browser (memoria locale): non vengono inviati a nessun server. Cancellando i dati del browser si perdono.</p>
+      <p id="settingsMsg" class="limits" role="status"></p>
+      <button id="settingsReset" class="reset-btn" type="button">Ripristina impostazioni</button>
     </section>
 
     <section id="detail" class="detail glass" hidden>
@@ -84,6 +150,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261229p"></script>
+  <script defer src="app.js?v=20261229q"></script>
 </body>
 </html>
