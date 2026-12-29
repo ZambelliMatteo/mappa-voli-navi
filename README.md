@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229o` (visibile nel pannello filtri; asset con query `?v=20261229o` per evitare cache vecchie).
+Build corrente: `20261229p` (visibile nel pannello filtri; asset con query `?v=20261229p` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -88,3 +88,9 @@ Screenshot telefono 2026-12-29: Ryanair RYR5CN Girona (GRO) → Memmingen (FMM),
 ## Build 20261229o — rotta sincronizzata con l'aereo
 
 Video telefono 2026-12-29: selezionando aerei in volo sull'Italia (AUA5RT FCO→VIE, ITY1360 TRS→FCO, SEH3MX ATH→MXP, WMT8RY TIA→PSA) la linea di rotta passava accanto all'icona senza toccarla. La posizione ADS-B è già la proiezione a terra (lat/lon): non va proiettato nulla, la linea deve passare per il centro dell'icona. Causa: la build n disegnava la curva ortodromica pura origine→destinazione, ma le rotte reali seguono aerovie e deviano normalmente 20–80 km dalla diretta. Ora la curva diretta viene tirata dolcemente fino alla posizione attuale con un peso a campana (0 agli aeroporti, 1 sull'aereo, tangente liscia, niente angolo spezzato): tratto percorso pieno e restante tratteggiato si incontrano esattamente sull'icona, e la linea si ridisegna nello stesso frame dell'icona a ogni refresh posizione. Tolleranza realistica: separata con nota solo se l'aereo è davvero lontano (oltre ~150–300 km dalla diretta) o a terra in un altro aeroporto (caso Ryanair Girona→Memmingen fermo a Roma). Inoltre: scheda dettaglio con token di selezione (solo l'ultima selezione scrive, niente testo ghost nei cambi rapidi, niente `innerHTML+=`, niente transform/backdrop-filter sulla scheda) e contatore congelato durante tutto il gesto con aggiornamento unico 400 ms dopo l'ultimo movimento e al massimo ogni 2 s durante i merge del refresh.
+
+## Build 20261229p — prestazioni meteo + migliaia di aerei
+
+Segnalazione telefono 2026-12-29: la mappa faceva fatica con Vento+Pioggia+Temperatura attivi insieme e in generale con molti aerei caricati. Cause nel percorso di disegno: (1) meteo disegnato a ogni ridisegno come fino a 3 layer a piena risoluzione retina (585×1266 px su telefono) ciascuno con `ctx.filter` blur — ~2,2 milioni di pixel filtrati per ridisegno; (2) ogni sagoma ridisegnata come path vettoriale (~20 operazioni fill/stroke + save/translate/rotate), ~64.000 operazioni per frame a 3.200 mezzi; (3) ridisegno completo a ogni centro scaricato durante il caricamento; (4) campione distribuito ordinato con hash ricalcolato a ogni confronto.
+
+Correzioni: meteo composto una sola volta per dataset+layer attivi in un unico canvas a bassa risoluzione (griglia ×8, es. 224×128 px, blur a quella misura) e poi un solo `drawImage` ingrandito con smoothing per ridisegno, canvas meteo a DPR 1; sagome come sprite precalcolati per tipo/colore/dimensione/prua quantizzata a 10° (1 `drawImage` per mezzo), proiezione Mercatore manuale senza allocazioni per mezzo, hash precalcolato all'arrivo dei dati, record aereo ridotto ai soli campi usati; ridisegni coalesciti e limitati a uno ogni ~280 ms durante le raffiche di caricamento (immediati a fine gesto/filtri); cap sagome adattivo: se il frame di disegno supera ~26 ms il cap scende da solo (minimo 35% del massimo per zoom) e risale quando torna fluido; DPR mezzi 1,25 su telefono. Misure simulazione Node: sort campione 6.000 mezzi 4,78 → 1,72 ms; pixel meteo filtrati per ridisegno ~2,22 M → 0 (composite 28.672 px una tantum per dataset, upscale 329.160 px senza blur); operazioni sagome ~64.000 → 3.200 per frame a 3.200 mezzi. Aspetto zone/legende invariato.

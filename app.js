@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229o";
+const BUILD = "20261229p";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -48,13 +48,20 @@ function makeOverlay(paneName){
 }
 const weatherOverlay = makeOverlay("weatherPane");
 const vehicleOverlay = makeOverlay("vehiclePane");
-const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+/* DPR: meteo a 1x (zone sfumate: la retina è solo spreco di pixel da
+   riempire), mezzi 1.25 su telefono / 1.5 desktop. Prima entrambi 1.5:
+   con Vento+Pioggia+Temp il canvas meteo pieno schermo veniva filtrato
+   col blur a 585x1266 px per layer, a ogni ridisegno (Matteo 2026-12-29:
+   "fa fatica se attivo contemporaneamente meteo pioggia vento"). */
+const DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.5);
+weatherOverlay.dpr = 1;
+vehicleOverlay.dpr = DPR;
 function sizeOverlays(){
   const size = map.getSize(), tl = map.containerPointToLayerPoint([0,0]);
   for(const o of [weatherOverlay, vehicleOverlay]){
     /* Ridimensiona solo se cambia davvero: assegnare width/height a ogni
        ridisegno cancella e rialloca il canvas (costoso durante i gesti). */
-    const w = Math.round(size.x * DPR), h = Math.round(size.y * DPR);
+    const w = Math.round(size.x * o.dpr), h = Math.round(size.y * o.dpr);
     if(o.canvas.width !== w || o.canvas.height !== h){
       o.canvas.width = w; o.canvas.height = h;
       o.canvas.style.width = size.x + "px";
@@ -86,7 +93,7 @@ let flights = new Map(), ships = new Map();
 try{
   const saved = JSON.parse(localStorage.getItem("mappa-voli-cache")||"null");
   if(saved && Date.now()-saved.t < 30*60*1000)
-    for(const a of saved.items) if(a.hex && a.seenAt > Date.now()-30*60*1000) flights.set(a.hex.toLowerCase(), a);
+    for(const a of saved.items) if(a.hex && a.seenAt > Date.now()-30*60*1000){ a._h = stableHash(a.hex); flights.set(a.hex.toLowerCase(), a); }
 }catch(e){}
 let persistTimer = null;
 function persistFlights(){
@@ -281,7 +288,9 @@ async function loadFlights(signal){
   const merge = (data, label) => {
     for(const a of data.ac||data.aircraft||[]){
       if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-      const item = {...a, category:classifyFlight(a,militaryIds), source:label, seenAt:Date.now()};
+      const item = {hex:a.hex, flight:a.flight, r:a.r, t:a.t, lat:a.lat, lon:a.lon,
+        track:a.track, gs:a.gs, alt_baro:a.alt_baro,
+        category:classifyFlight(a,militaryIds), source:label, seenAt:Date.now(), _h:stableHash(a.hex)};
       found.set(a.hex.toLowerCase(), item);
       flights.set(a.hex.toLowerCase(), item);
     }
@@ -401,7 +410,9 @@ function startCoverageQueue(missing, radius, militaryIds){
         sourceOk(route.label);
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-          flights.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
+          flights.set(a.hex.toLowerCase(), {hex:a.hex, flight:a.flight, r:a.r, t:a.t, lat:a.lat, lon:a.lon,
+            track:a.track, gs:a.gs, alt_baro:a.alt_baro,
+            category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now(), _h:stableHash(a.hex)});
         }
         coverageLoaded++;
         renderMarkers(); persistFlights();
@@ -536,12 +547,15 @@ function shapeSize(){
   const z=map.getZoom();
   return z<=2?8 : z===3?9 : z===4?10 : z===5?11 : z===6?13 : z===7?15 : z===8?17 : z<=10?19 : 21;
 }
+let capFactor = 1, drawEmaMs = 0; /* cap adattivo alle prestazioni reali */
 function drawCap(){
   /* Cap sagome per zoom: diradamento a vista larga, copertura ovunque
-     grazie al campione distribuito; più mezzi man mano che zoomi. */
+     grazie al campione distribuito; più mezzi man mano che zoomi.
+     capFactor si riduce da solo se il disegno supera ~26 ms (telefono
+     lento / meteo attivo) e risale quando torna fluido. */
   const z=map.getZoom(), phone=window.innerWidth<760;
   const caps = phone ? [800,800,1000,1300,1700,2300,3200] : [1600,1600,2000,2600,3400,4600,6500];
-  return caps[clamp(z-2,0,6)];
+  return Math.round(caps[clamp(z-2,0,6)] * capFactor);
 }
 function drawFlightShape(ctx, cat, type, s, color){
   const u = s/2, detail = s >= 12; /* sotto i 12 px solo sagoma: leggibile e veloce */
@@ -642,7 +656,8 @@ function distributedSample(items, cap){
   if(items.length <= cap) return items;
   /* Ordine stabile per hash id: campione uguale a ogni ridisegno
      (niente sfarfallio) e non sbilanciato sugli hub caricati per primi. */
-  items = [...items].sort((a,b)=>stableHash(String(a.hex||a.mmsi))-stableHash(String(b.hex||b.mmsi)));
+  for(const it of items) if(it._h===undefined) it._h = stableHash(String(it.hex||it.mmsi));
+  items = [...items].sort((a,b)=>a._h-b._h);
   const b = map.getBounds();
   const cols = 64, rows = 44, cells = new Map();
   for(const it of items){
@@ -664,14 +679,48 @@ function distributedSample(items, cap){
   }
   return out;
 }
-let renderQueued = false;
+let renderQueued = false, lastDrawAt = 0, renderTimer = null;
 let gesturing = false; /* durante pan/pinch: contatore congelato, niente salti */
-function renderMarkers(){
-  if(renderQueued) return;
+/* Sprite precalcolati per tipo/colore/dimensione/prua quantizzata (10°):
+   disegnare un aereo = 1 drawImage invece di ~20 operazioni path/fill/
+   stroke con save/translate/rotate. Generati pigri e riusati; la cache
+   si svuota oltre 900 sprite (cambio zoom/misure). */
+const spriteCache = new Map();
+function vehicleSprite(kind, cat, type, s, headingDeg){
+  const bucket = ((Math.round(headingDeg/10) % 36) + 36) % 36;
+  const variant = kind==="flight"
+    ? (cat==="altri" ? (heliTypes.has((type||"").toUpperCase()) ? "heli" : "prop") : cat)
+    : cat;
+  const key = kind+"|"+variant+"|"+s+"|"+bucket;
+  let sp = spriteCache.get(key);
+  if(sp) return sp;
+  if(spriteCache.size > 900) spriteCache.clear();
+  const dim = s + 6, canvas = document.createElement("canvas");
+  canvas.width = canvas.height = Math.round(dim * DPR);
+  const c = canvas.getContext("2d");
+  c.scale(DPR, DPR); c.translate(dim/2, dim/2); c.rotate(bucket*10*Math.PI/180);
+  if(kind==="flight") drawFlightShape(c, cat, type, s, flightCats[cat].color);
+  else drawShipShape(c, cat, s, shipCats[cat].color);
+  sp = {canvas, dim};
+  spriteCache.set(key, sp);
+  return sp;
+}
+/* Ridisegni mezzi: coalesciti in rAF e limitati a uno ogni ~280 ms
+   durante le raffiche di caricamento (prima: ridisegno completo a ogni
+   centro scaricato). Il primo disegno e quelli forzati (fine gesto,
+   filtri, cambio modalità) sono immediati; l'ultimo stato arriva sempre
+   col timer. */
+function renderMarkers(force=false){
+  if(renderQueued){ if(force){ clearTimeout(renderTimer); renderTimer=null;
+    requestAnimationFrame(()=>{ renderQueued=false; drawVehicles(); }); } return; }
   renderQueued = true;
-  requestAnimationFrame(()=>{ renderQueued = false; drawVehicles(); });
+  const wait = force ? 0 : Math.max(0, 280 - (performance.now() - lastDrawAt));
+  const go = ()=>{ renderTimer=null; requestAnimationFrame(()=>{ renderQueued=false; drawVehicles(); }); };
+  if(wait > 0) renderTimer = setTimeout(go, wait); else go();
 }
 function drawVehicles(){
+  const drawStart = performance.now();
+  lastDrawAt = drawStart;
   sizeOverlays(); /* riallinea il canvas alla vista corrente dopo pan/zoom */
   const {ctx} = vehicleOverlay;
   const size = map.getSize();
@@ -695,21 +744,28 @@ function drawVehicles(){
     }
     if(active.has(it.category)) vis.push(it);
   }
+  /* Proiezione Mercatore manuale rispetto al centro vista: stessa
+     matematica di Leaflet senza allocare un L.Point per mezzo. */
+  const center = map.getCenter(), ws = 256 * Math.pow(2, map.getZoom());
+  const pxPerDeg = ws / 360;
+  const mercY = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
+    return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws; };
+  const cy = mercY(center.lat), cx0 = size.x/2, cy0 = size.y/2;
   for(const it of distributedSample(vis, cap)){
-    const pt = map.latLngToContainerPoint([it.lat,it.lon]);
-    ctx.save(); ctx.translate(pt.x,pt.y);
+    let dLon = it.lon - center.lng;
+    if(dLon > 180) dLon -= 360; else if(dLon < -180) dLon += 360;
+    const x = cx0 + dLon * pxPerDeg, y = cy0 + mercY(it.lat) - cy;
     if(mode==="voli"){
-      ctx.rotate(((Number.isFinite(it.track)?it.track:0))*Math.PI/180);
-      drawFlightShape(ctx, it.category, it.t, s, flightCats[it.category].color);
-      drawnItems.push({x:pt.x,y:pt.y,item:it,kind:"flight"});
+      const sp = vehicleSprite("flight", it.category, it.t, s, Number.isFinite(it.track)?it.track:0);
+      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
+      drawnItems.push({x, y, item:it, kind:"flight"});
     } else {
       const hdg = Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
                 : Number.isFinite(it.cog) ? it.cog : 0;
-      ctx.rotate(hdg*Math.PI/180);
-      drawShipShape(ctx, it.category, s, shipCats[it.category].color);
-      drawnItems.push({x:pt.x,y:pt.y,item:it,kind:"ship"});
+      const sp = vehicleSprite("ship", it.category, null, s, hdg);
+      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
+      drawnItems.push({x, y, item:it, kind:"ship"});
     }
-    ctx.restore();
   }
   /* Rotta sincronizzata con l'icona: se la posizione dell'aereo
      selezionato è cambiata, la linea si ridisegna in questo stesso
@@ -718,6 +774,12 @@ function drawVehicles(){
   /* Contatore aggiornato solo a gesto finito: durante pan/pinch resta
      l'ultimo valore stabile invece di saltare a ogni frame/merge. */
   maybeUpdateCounts(exactCount, catCounts);
+  /* Cap adattivo: se il frame di disegno è lento, meno sagome al giro
+     dopo; se è fluido, il cap risale fino al massimo per zoom. */
+  const dur = performance.now() - drawStart;
+  drawEmaMs = drawEmaMs ? drawEmaMs*0.7 + dur*0.3 : dur;
+  if(drawEmaMs > 26) capFactor = Math.max(0.35, capFactor*0.8);
+  else if(drawEmaMs < 11) capFactor = Math.min(1, capFactor*1.15);
 }
 map.on("click", e=>{
   let best = null, bestD = 28;
@@ -781,7 +843,7 @@ function drawWeather(){
   sizeOverlays();
   const {ctx} = weatherOverlay;
   const size = map.getSize();
-  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.setTransform(1,0,0,1,0,0); /* canvas meteo a 1x: zone morbide */
   ctx.clearRect(0,0,size.x,size.y);
   if(!weatherOn.size || !weatherData) return;
   const {cols, rows, bounds, values} = weatherData;
@@ -810,10 +872,23 @@ function drawWeather(){
     const t = clamp(Math.log1p(v.rain)/Math.log1p(8), 0, 1);
     return [Math.round(125-90*t), Math.round(211-90*t), 252, Math.round(110+140*t)];
   }]);
-  /* Canvas piccolo per layer calcolato una volta per dataset e riusato
-     a ogni ridisegno (pan/zoom): niente ricalcolo pixel per frame. */
-  if(!weatherData.rendered) weatherData.rendered = {};
-  for(const [name, colorOf] of layers){
+  /* Composite unico a bassa risoluzione (griglia x8, es. 224x128 px)
+     calcolato UNA volta per dataset+layer attivi, blur compreso a
+     quella misura. A schermo: un solo drawImage ingrandito con
+     smoothing, niente ctx.filter blur a pieno schermo (prima: fino a
+     3 layer x 585x1266 px filtrati a ogni ridisegno, il costo maggiore
+     con Vento+Pioggia+Temp insieme). Durante il pan il canvas trasla
+     gratis col pane; ridisegno solo a fine gesto/dataset nuovo. */
+  const compKey = layers.map(l=>l[0]).join("+");
+  if(weatherData.compositeKey !== compKey){
+    if(!weatherData.rendered) weatherData.rendered = {};
+    const comp = document.createElement("canvas");
+    comp.width = cols*8; comp.height = rows*8;
+    const cctx = comp.getContext("2d");
+    cctx.imageSmoothingEnabled = true;
+    cctx.imageSmoothingQuality = "high";
+    try{ cctx.filter = "blur(4px)"; }catch(e){}
+    for(const [name, colorOf] of layers){
     let small = weatherData.rendered[name];
     if(!small){
     small = document.createElement("canvas");
@@ -831,14 +906,15 @@ function drawWeather(){
     sctx.putImageData(img,0,0);
     weatherData.rendered[name] = small;
     }
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    try{ ctx.filter = `blur(${clamp(Math.min(cellW,cellH)*0.55, 6, 20)}px)`; }catch(e){}
-    /* Mezza cella di margine: i valori sono ai centri cella. */
-    ctx.drawImage(small, nw.x-cellW/2, nw.y-cellH/2, (se.x-nw.x)+cellW, (se.y-nw.y)+cellH);
-    ctx.restore();
+    cctx.drawImage(small, 0, 0, comp.width, comp.height);
+    }
+    weatherData.composite = comp;
+    weatherData.compositeKey = compKey;
   }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  /* Mezza cella di margine: i valori sono ai centri cella. */
+  ctx.drawImage(weatherData.composite, nw.x-cellW/2, nw.y-cellH/2, (se.x-nw.x)+cellW, (se.y-nw.y)+cellH);
 }
 let weatherCtl = null, weatherGen = 0;
 async function loadWeather(){
@@ -958,7 +1034,7 @@ function makeChips(el, cats, active, kind){
   for(const [key,cat] of Object.entries(cats)){
     const b=document.createElement("button"); b.type="button"; b.dataset.kind=kind; b.dataset.key=key;
     b.innerHTML=`<span class="dot" style="background:${cat.color}"></span>${cat.label}<span class="count" id="count-${kind}-${key}">0</span>`;
-    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); updateHidden(); forceNextCount=true; renderMarkers(); };
+    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); updateHidden(); forceNextCount=true; renderMarkers(true); };
     el.appendChild(b);
   }
 }
@@ -984,7 +1060,7 @@ function setMode(next, refreshNow=true){
   $("#shipGroup").hidden = mode !== "navi";
   $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : "Cerca MSC o MMSI…";
   $("#detail").hidden = true; selected = null; selectedRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers();
-  updateHidden(); renderMarkers();
+  updateHidden(); renderMarkers(true);
   if(refreshNow && !paused) scheduleRefresh(0);
 }
 $("#modeFlights").onclick = ()=>{ if(mode!=="voli") setMode("voli"); };
@@ -1246,13 +1322,13 @@ map.on("moveend zoomend", ()=>{
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = "1";
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
-  renderMarkers(); drawWeather(); /* icone subito, dai dati già in memoria */
+  renderMarkers(true); drawWeather(); /* icone subito, dai dati già in memoria */
   /* Contatore: resta congelato durante tutto il gesto (inclusa inerzia e
      moveend ripetuti) e si aggiorna UNA volta, 400 ms dopo l'ultimo
      movimento. Prima si sbloccava al primo moveend e poi saltava a ogni
      merge dati del refresh successivo. */
   clearTimeout(gestureEndTimer);
-  gestureEndTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(); }, 400);
+  gestureEndTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(true); }, 400);
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
   if(weatherNeedsReload()) scheduleWeather(400);
 });
