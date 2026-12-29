@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229n` (visibile nel pannello filtri; asset con query `?v=20261229n` per evitare cache vecchie).
+Build corrente: `20261229o` (visibile nel pannello filtri; asset con query `?v=20261229o` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -84,3 +84,7 @@ Misure dal vivo 2026-12-29 (centro Roma, raggio 184 nm, 136-137 aerei, 3 prove):
 ## Build 20261229n — rotta volo come curva ortodromica
 
 Screenshot telefono 2026-12-29: Ryanair RYR5CN Girona (GRO) → Memmingen (FMM), aereo a terra vicino a Roma, linea tratteggiata con angolo spezzato netto all'altezza dell'aereo. Causa: la rotta era disegnata come due segmenti retti origine → posizione attuale → destinazione, quindi un aereo fuori rotta (scalo/diversione o rotta adsbdb non aggiornata) produceva una "L". Ora la rotta è la curva great-circle (slerp, punti ogni ~60 km) origine → destinazione: se l'aereo è vicino alla curva (entro max(120 km, 8% della rotta)) il tratto percorso è pieno e il restante tratteggiato; se è fuori rotta la curva resta intera tratteggiata, l'aereo resta separato senza linea forzata attraverso la sua posizione e il dettaglio lo spiega. Pallini su origine/destinazione; longitudini srotolate e copia del mondo vicina al centro vista per l'antimeridiano. Per le navi non c'è una rotta origine/destinazione con coordinate (solo destinazione dichiarata AIS in testo), quindi nessuna linea da correggere.
+
+## Build 20261229o — rotta sincronizzata con l'aereo
+
+Video telefono 2026-12-29: selezionando aerei in volo sull'Italia (AUA5RT FCO→VIE, ITY1360 TRS→FCO, SEH3MX ATH→MXP, WMT8RY TIA→PSA) la linea di rotta passava accanto all'icona senza toccarla. La posizione ADS-B è già la proiezione a terra (lat/lon): non va proiettato nulla, la linea deve passare per il centro dell'icona. Causa: la build n disegnava la curva ortodromica pura origine→destinazione, ma le rotte reali seguono aerovie e deviano normalmente 20–80 km dalla diretta. Ora la curva diretta viene tirata dolcemente fino alla posizione attuale con un peso a campana (0 agli aeroporti, 1 sull'aereo, tangente liscia, niente angolo spezzato): tratto percorso pieno e restante tratteggiato si incontrano esattamente sull'icona, e la linea si ridisegna nello stesso frame dell'icona a ogni refresh posizione. Tolleranza realistica: separata con nota solo se l'aereo è davvero lontano (oltre ~150–300 km dalla diretta) o a terra in un altro aeroporto (caso Ryanair Girona→Memmingen fermo a Roma). Inoltre: scheda dettaglio con token di selezione (solo l'ultima selezione scrive, niente testo ghost nei cambi rapidi, niente `innerHTML+=`, niente transform/backdrop-filter sulla scheda) e contatore congelato durante tutto il gesto con aggiornamento unico 400 ms dopo l'ultimo movimento e al massimo ogni 2 s durante i merge del refresh.

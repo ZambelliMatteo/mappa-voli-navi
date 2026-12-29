@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229n";
+const BUILD = "20261229o";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -103,6 +103,8 @@ let mode = "voli";
 try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi") mode = saved; }catch(e){}
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
+let selectedRoute = null; /* {hex,o,d,lat,lon}: rotta da ridisegnare a ogni refresh posizione */
+let detailToken = 0; /* solo l'ultima selezione può scrivere nella scheda (niente ghost) */
 const weatherOn = new Set();
 let weatherData = null; /* {cols,rows,bounds,values:[{temp,rain,snow,wind}]} */
 let weatherTimer = null, refreshTimer = null, moveDebounce = null, emptyRetries = 0;
@@ -709,9 +711,13 @@ function drawVehicles(){
     }
     ctx.restore();
   }
+  /* Rotta sincronizzata con l'icona: se la posizione dell'aereo
+     selezionato è cambiata, la linea si ridisegna in questo stesso
+     frame, con lo stesso dato usato per l'icona. */
+  syncSelectedRoute();
   /* Contatore aggiornato solo a gesto finito: durante pan/pinch resta
      l'ultimo valore stabile invece di saltare a ogni frame/merge. */
-  if(!gesturing) updateCounts(exactCount, catCounts);
+  maybeUpdateCounts(exactCount, catCounts);
 }
 map.on("click", e=>{
   let best = null, bestD = 28;
@@ -721,7 +727,22 @@ map.on("click", e=>{
   }
   if(best) best.kind==="flight" ? showFlight(best.item) : showShip(best.item);
 });
-let lastCountsKey = "";
+let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = false;
+/* Contatore stabile: congelato durante il gesto e limitato a un
+   aggiornamento ogni 2 s mentre i centri del refresh arrivano a
+   raffica (prima saltava a ogni merge: 298->2060->1495->28...).
+   A fine gesto e ai cambi filtro l'aggiornamento è immediato. */
+function maybeUpdateCounts(exactCount, catCounts){
+  if(gesturing) return;
+  const now = Date.now();
+  if(!forceNextCount && now-lastCountAt < 2000){
+    clearTimeout(countTimer);
+    countTimer = setTimeout(()=>renderMarkers(), 2000-(now-lastCountAt));
+    return;
+  }
+  forceNextCount = false; lastCountAt = now;
+  updateCounts(exactCount, catCounts);
+}
 function updateCounts(exactCount, catCounts){
   const key = mode+"|"+exactCount+"|"+Object.values(catCounts).join(",");
   if(key === lastCountsKey) return; /* niente scritture DOM inutili */
@@ -937,7 +958,7 @@ function makeChips(el, cats, active, kind){
   for(const [key,cat] of Object.entries(cats)){
     const b=document.createElement("button"); b.type="button"; b.dataset.kind=kind; b.dataset.key=key;
     b.innerHTML=`<span class="dot" style="background:${cat.color}"></span>${cat.label}<span class="count" id="count-${kind}-${key}">0</span>`;
-    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); updateHidden(); renderMarkers(); };
+    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); updateHidden(); forceNextCount=true; renderMarkers(); };
     el.appendChild(b);
   }
 }
@@ -962,7 +983,7 @@ function setMode(next, refreshNow=true){
   $("#flightGroup").hidden = mode !== "voli";
   $("#shipGroup").hidden = mode !== "navi";
   $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : "Cerca MSC o MMSI…";
-  $("#detail").hidden = true; selected = null; detailOpenSince = 0; routeLayer.clearLayers();
+  $("#detail").hidden = true; selected = null; selectedRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers();
   updateHidden(); renderMarkers();
   if(refreshNow && !paused) scheduleRefresh(0);
 }
@@ -979,21 +1000,26 @@ $("#pauseBtn").onclick=()=>{
   setStatus(paused?"Aggiornamenti in pausa":"Aggiornamenti ripresi");
   if(!paused) scheduleRefresh(0); else clearTimeout(refreshTimer);
 };
-$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
-function setStatus(text){ $("#status").textContent=text; }
+$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
+function setStatus(text){ if(gesturing) return; /* niente testo/contatore che cambia durante pan/pinch */ $("#status").textContent=text; }
 function distanceText(lat,lon){
   if(!userLatLng) return "";
   const km=map.distance(userLatLng,[lat,lon])/1000;
   return `<p>Distanza da te: <strong>${km<10?km.toFixed(1):Math.round(km)} km</strong></p>`;
 }
-/* ---------- Rotta come curva ortodromica liscia ----------
-   Prima: polyline origine -> posizione attuale -> destinazione, due segmenti
-   retti: se l'aereo era fuori rotta (es. Ryanair Girona->Memmingen a terra a
-   Roma) la linea faceva un angolo spezzato netto sull'aereo, come se avesse
-   volato a L. Ora: curva great-circle origine->destinazione; tratto percorso
-   pieno e restante tratteggiato solo se l'aereo è davvero vicino alla curva;
-   se è fuori rotta/a terra altrove, curva intera tratteggiata e aereo
-   separato, senza forzare la linea attraverso la sua posizione. */
+/* ---------- Rotta sincronizzata con l'aereo ----------
+   La posizione ADS-B è già la proiezione a terra (lat/lon): non va
+   "proiettata" nulla, la linea deve passare esattamente per il centro
+   dell'icona. Build n: curva ortodromica pura origine->destinazione, ma
+   le rotte reali seguono aerovie e deviano normalmente 20-80 km dalla
+   diretta, quindi la linea passava ACCANTO all'icona (video 2026-12-29:
+   AUA5RT FCO->VIE, ITY1360 TRS->FCO, SEH3MX ATH->MXP, WMT8RY TIA->PSA).
+   Ora: curva diretta "tirata" dolcemente fino alla posizione attuale con
+   un peso a campana (0 agli aeroporti, 1 sull'aereo, derivata nulla sul
+   picco = niente angolo spezzato): passa esattamente per l'icona, tratto
+   percorso pieno e restante tratteggiato divisi SULL'aereo. Solo se
+   l'aereo è davvero lontano (>~150-300 km dalla diretta, o a terra in un
+   altro aeroporto) la curva resta separata con nota nel dettaglio. */
 const D2R = Math.PI/180;
 function toVec(lat,lon){ const la=lat*D2R, lo=lon*D2R;
   return [Math.cos(la)*Math.cos(lo), Math.cos(la)*Math.sin(lo), Math.sin(la)]; }
@@ -1001,6 +1027,8 @@ function toLatLon(v){ return [Math.asin(clamp(v[2],-1,1))/D2R, Math.atan2(v[1],v
 const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 function norm3(a){ const l=Math.hypot(a[0],a[1],a[2])||1; return [a[0]/l,a[1]/l,a[2]/l]; }
+const unwrapNear=(lon,ref)=>lon+360*Math.round((ref-lon)/360);
+const angKm=(lat1,lon1,lat2,lon2)=>Math.acos(clamp(dot3(toVec(lat1,lon1),toVec(lat2,lon2)),-1,1))*6371;
 /* Punti slerp origine->destinazione, longitudini "srotolate" rispetto al
    punto precedente: attraversando l'antimeridiano la curva resta continua
    (lon oltre ±180) invece di tagliare tutta la mappa. */
@@ -1014,13 +1042,13 @@ function greatCirclePoints(oLat,oLon,dLat,dLon,t0=0,t1=1){
     const t=t0+(t1-t0)*i/steps, s=Math.sin(ang);
     const a=Math.sin((1-t)*ang)/s, b=Math.sin(t*ang)/s;
     let [lat,lon]=toLatLon([a*o[0]+b*d[0], a*o[1]+b*d[1], a*o[2]+b*d[2]]);
-    if(prevLon!==null){ while(lon-prevLon>180) lon-=360; while(lon-prevLon<-180) lon+=360; }
+    if(prevLon!==null) lon=unwrapNear(lon,prevLon);
     prevLon=lon; pts.push([lat,lon]);
   }
   return pts;
 }
-/* Frazione percorsa e distanza dalla curva: proiezione della posizione sul
-   piano del great-circle. */
+/* Frazione percorsa e distanza dalla curva diretta: proiezione della
+   posizione sul piano del great-circle. */
 function routeProgress(oLat,oLon,dLat,dLon,cLat,cLon){
   const o=toVec(oLat,oLon), d=toVec(dLat,dLon), c=toVec(cLat,cLon);
   const n=norm3(cross3(o,d)), total=Math.acos(clamp(dot3(o,d),-1,1));
@@ -1030,63 +1058,133 @@ function routeProgress(oLat,oLon,dLat,dLon,cLat,cLon){
   const t=Math.atan2(dot3(cross3(o,proj),n), dot3(o,proj))/total;
   return {t, crossKm:Math.abs(Math.asin(clamp(off,-1,1)))*6371, totalKm:total*6371};
 }
+/* Curva origine->destinazione che passa per la posizione attuale.
+   Restituisce {onRoute, crossKm, totalKm, t, flown, remaining, oLon, dLon}:
+   flown/remaining si incontrano esattamente sull'aereo. */
+function routeCurve(o,d,a,shift=0){
+  const oLon=o.longitude+shift, dLon=d.longitude+shift;
+  const aLon=unwrapNear(a.lon,(oLon+dLon)/2);
+  const {t,crossKm,totalKm}=routeProgress(o.latitude,oLon,d.latitude,dLon,a.lat,aLon);
+  /* Tolleranza realistica: aerovie != ortodromica, 20-80 km di scostamento
+     sono normali e NON sono "fuori rotta". Separata solo se davvero
+     lontano, o a terra in un aeroporto che non è origine/destinazione. */
+  const tolerance=clamp(totalKm*0.2,150,300);
+  const groundElsewhere=a.alt_baro==="ground" && crossKm>40 &&
+    angKm(o.latitude,oLon,a.lat,aLon)>40 && angKm(d.latitude,dLon,a.lat,aLon)>40;
+  const onRoute=!groundElsewhere && crossKm<=tolerance && t>=-0.03 && t<=1.03;
+  if(!onRoute) return {onRoute,crossKm,totalKm,t,oLon,dLon,aLon,
+    flown:[], remaining:greatCirclePoints(o.latitude,oLon,d.latitude,dLon)};
+  const tc=clamp(t,0,1);
+  const O=toVec(o.latitude,oLon), D=toVec(d.latitude,dLon), C=toVec(a.lat,aLon);
+  const ang=Math.acos(clamp(dot3(O,D),-1,1))||1e-9, sinAng=Math.sin(ang);
+  const pointAt=tt=>{
+    const x=Math.sin((1-tt)*ang)/sinAng, y=Math.sin(tt*ang)/sinAng;
+    return [x*O[0]+y*D[0], x*O[1]+y*D[1], x*O[2]+y*D[2]];
+  };
+  const P=pointAt(tc);
+  const delta=[C[0]-P[0], C[1]-P[1], C[2]-P[2]]; /* scostamento aerovia */
+  const peak=clamp(tc,0.03,0.97), k=2.2;
+  /* Peso a campana: 0 agli aeroporti, 1 sull'aereo, tangente liscia. */
+  const weight=tt=>(tt<=0||tt>=1)?0:
+    Math.pow(tt/peak,peak*k)*Math.pow((1-tt)/(1-peak),(1-peak)*k);
+  const steps=clamp(Math.round(totalKm/35),32,220);
+  const ts=new Set(); for(let i=0;i<=steps;i++) ts.add(i/steps); ts.add(tc);
+  const sorted=[...ts].sort((x,y)=>x-y);
+  const flown=[], remaining=[]; let prevLon=oLon;
+  for(const tt of sorted){
+    let pt;
+    if(tt===tc){ pt=[a.lat, unwrapNear(aLon,prevLon)]; } /* esattamente sull'icona */
+    else{
+      const q=pointAt(tt), w=weight(tt);
+      pt=toLatLon(norm3([q[0]+w*delta[0], q[1]+w*delta[1], q[2]+w*delta[2]]));
+      pt[1]=unwrapNear(pt[1],prevLon);
+    }
+    prevLon=pt[1];
+    if(tt<=tc) flown.push(pt); else remaining.push(pt);
+  }
+  /* Giunzione esatta: entrambi i tratti includono il punto aereo. */
+  const junction=flown.length?flown[flown.length-1]:[a.lat,unwrapNear(aLon,oLon)];
+  if(tc>0 && !remaining.length) remaining.push(junction);
+  else if(tc<1) remaining.unshift(junction);
+  return {onRoute,crossKm,totalKm,t,oLon,dLon,aLon,flown,remaining};
+}
 function drawFlightRoute(o,d,a){
   routeLayer.clearLayers();
   /* Copia del mondo più vicina al centro vista (antimeridiano/worldCopyJump). */
   const shift=360*Math.round((map.getCenter().lng-(o.longitude+d.longitude)/2)/360);
-  const oLon=o.longitude+shift, dLon=d.longitude+shift;
-  const {t,crossKm,totalKm}=routeProgress(o.latitude,oLon,d.latitude,dLon,a.lat,a.lon);
-  /* Vicino alla curva e tra origine e destinazione: percorso/restante. */
-  const onRoute = crossKm <= Math.max(120, totalKm*0.08) && t>=-0.02 && t<=1.02;
+  const curve=routeCurve(o,d,a,shift);
   const base={renderer:canvasRenderer,color:"#ffb02e",weight:2.5,opacity:.9};
-  if(onRoute){
-    const tc=clamp(t,0,1);
-    if(tc>0.001) L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon,0,tc), base).addTo(routeLayer);
-    if(tc<0.999) L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon,tc,1),
-      {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
-  } else {
-    L.polyline(greatCirclePoints(o.latitude,oLon,d.latitude,dLon),
-      {...base,dashArray:"6 7",opacity:.8}).addTo(routeLayer);
-  }
-  for(const p of [[o.latitude,oLon],[d.latitude,dLon]])
+  if(curve.flown.length>=2) L.polyline(curve.flown, base).addTo(routeLayer);
+  if(curve.remaining.length>=2)
+    L.polyline(curve.remaining, {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
+  for(const p of [[o.latitude,curve.oLon],[d.latitude,curve.dLon]])
     L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:"#ffb02e",weight:2,fillColor:"#0b1526",fillOpacity:1}).addTo(routeLayer);
-  return onRoute;
+  return curve.onRoute;
+}
+/* A ogni ridisegno mezzi: se l'aereo selezionato si è mosso (nuovo dato
+   ADS-B), la rotta si ridisegna subito con la stessa posizione dell'icona. */
+function syncSelectedRoute(){
+  if(!selectedRoute || mode!=="voli") return;
+  const a=flights.get(selectedRoute.hex);
+  if(!a || (a.lat===selectedRoute.lat && a.lon===selectedRoute.lon)) return;
+  selectedRoute.lat=a.lat; selectedRoute.lon=a.lon;
+  const onRoute=drawFlightRoute(selectedRoute.o, selectedRoute.d, a);
+  const note=$("#routeNote");
+  if(note){ note.hidden=onRoute;
+    note.textContent=onRoute?"":"Posizione attuale fuori dalla rotta diretta (scalo, diversione o rotta non aggiornata): la curva mostra il percorso diretto origine → destinazione."; }
 }
 async function showFlight(a){
-  selected={kind:"flight",id:a.hex}; detailOpenSince=Date.now();
+  /* Token di selezione: nei cambi rapidi solo l'ultima scheda può
+     scrivere (prima risposte async vecchie e innerHTML+= potevano
+     lasciare testo sdoppiato/ghost della selezione precedente). */
+  const token=++detailToken;
+  selected={kind:"flight",id:a.hex}; selectedRoute=null; detailOpenSince=Date.now();
+  routeLayer.clearLayers();
   const name=(a.flight||a.r||a.hex||"Volo").trim();
-  $("#detailBody").innerHTML=`<h2>✈ ${esc(name)}</h2>
+  const body=$("#detailBody");
+  body.innerHTML=`<h2>✈ ${esc(name)}</h2>
     <p>${esc(flightCats[a.category].label)} · ${esc(a.t||"tipo non noto")} · ${esc(a.r||"registrazione non nota")}</p>
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
     · Velocità: <strong>${Number.isFinite(a.gs)?Math.round(a.gs*1.852)+" km/h":"—"}</strong>
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
     ${distanceText(a.lat,a.lon)}<p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>`;
-  $("#detail").hidden=false; routeLayer.clearLayers();
-  if(name){
-    try{
-      const data=await fetchJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(name)}`,9000,null,600000);
-      const route=data.response?.flightroute;
-      if(route && selected?.id===a.hex){
-        const o=route.origin,d=route.destination;
-        $("#routeInfo").innerHTML=`<span class="route">${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}</span><br>
-          ${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}`;
-        if(Number.isFinite(o?.latitude)&&Number.isFinite(d?.latitude)){
-          const onRoute=drawFlightRoute(o,d,a);
-          if(!onRoute) $("#routeInfo").innerHTML+=`<br><small>Posizione attuale fuori dalla rotta diretta (scalo, diversione o rotta non aggiornata): la curva mostra il percorso diretto origine → destinazione.</small>`;
-        }
-      } else if(selected?.id===a.hex) $("#routeInfo").textContent="Rotta non disponibile nella banca dati.";
-    }catch(e){ if(selected?.id===a.hex) $("#routeInfo").textContent="Rotta non disponibile al momento."; }
+  $("#detail").hidden=false;
+  if(!name){ $("#routeInfo").textContent="Rotta non disponibile nella banca dati."; return; }
+  try{
+    const data=await fetchJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(name)}`,9000,null,600000);
+    if(token!==detailToken || selected?.id!==a.hex) return; /* selezione superata */
+    const route=data.response?.flightroute;
+    if(!route){ $("#routeInfo").textContent="Rotta non disponibile nella banca dati."; return; }
+    const o=route.origin,d=route.destination;
+    /* Scrittura unica della scheda rotta (niente innerHTML+=). */
+    $("#routeInfo").innerHTML=`<span class="route">${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}</span><br>
+      ${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}
+      <br><small id="routeNote" hidden></small>`;
+    if(Number.isFinite(o?.latitude)&&Number.isFinite(d?.latitude)){
+      /* Posizione più recente disponibile, non quella del tocco. */
+      const latest=flights.get(String(a.hex).toLowerCase())||a;
+      selectedRoute={hex:String(a.hex).toLowerCase(),o,d,lat:latest.lat,lon:latest.lon};
+      const onRoute=drawFlightRoute(o,d,latest);
+      const note=$("#routeNote");
+      if(note && !onRoute){ note.hidden=false;
+        note.textContent="Posizione attuale fuori dalla rotta diretta (scalo, diversione o rotta non aggiornata): la curva mostra il percorso diretto origine → destinazione."; }
+    }
+  }catch(e){
+    if(token===detailToken && selected?.id===a.hex)
+      $("#routeInfo").textContent="Rotta non disponibile al momento.";
   }
 }
 function showShip(s){
-  selected={kind:"ship",id:String(s.mmsi)}; detailOpenSince=Date.now();
+  detailToken++;
+  selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; detailOpenSince=Date.now();
+  routeLayer.clearLayers();
   $("#detailBody").innerHTML=`<h2>▲ ${esc(s.name||("MMSI "+s.mmsi))}</h2>
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${Number.isFinite(s.sog)?Number(s.sog).toFixed(1)+" nodi":"—"}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong>
     ${s.destination?`· Destinazione dichiarata: <strong>${esc(s.destination)}</strong>`:""}</p>
     ${distanceText(s.lat,s.lon)}<p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>`;
-  $("#detail").hidden=false; routeLayer.clearLayers();
+  $("#detail").hidden=false;
 }
 
 /* ---------- Refresh intelligente ---------- */
@@ -1137,7 +1235,8 @@ function scheduleRefresh(delay=700){
    pane: sagome enormi/sfocate a metà pinch (video). Quindi overlay
    nascosti durante lo zoom e ridisegnati nitidi a fine gesto;
    contatore congelato per tutto il gesto, aggiornato una volta dopo. */
-map.on("movestart zoomstart", ()=>{ gesturing = true; });
+let gestureEndTimer = null;
+map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer); });
 map.on("zoomstart", ()=>{
   vehicleOverlay.canvas.style.opacity = "0";
   weatherOverlay.canvas.style.opacity = "0";
@@ -1147,8 +1246,13 @@ map.on("moveend zoomend", ()=>{
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = "1";
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
-  gesturing = false;
-  renderMarkers(); drawWeather(); /* subito, dai dati già in memoria */
+  renderMarkers(); drawWeather(); /* icone subito, dai dati già in memoria */
+  /* Contatore: resta congelato durante tutto il gesto (inclusa inerzia e
+     moveend ripetuti) e si aggiorna UNA volta, 400 ms dopo l'ultimo
+     movimento. Prima si sbloccava al primo moveend e poi saltava a ogni
+     merge dati del refresh successivo. */
+  clearTimeout(gestureEndTimer);
+  gestureEndTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(); }, 400);
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
   if(weatherNeedsReload()) scheduleWeather(400);
 });
