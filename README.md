@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229x` (visibile nel pannello filtri; asset con query `?v=20261229x` per evitare cache vecchie).
+Build corrente: `20261229y` (visibile nel pannello filtri; asset con query `?v=20261229y` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -144,3 +144,56 @@ Aerei militari: la scheda non cerca più la rotta e non mostra errori; scrive "R
 - **Satelliti (terza modalità):** elementi orbitali CelesTrak GP JSON verificati dal vivo 2026-12-29 con Origin GitHub Pages (CORS `*`, senza chiave): stations 7 KB, weather 30 KB, gps-ops 13 KB, science 18 KB; gruppo geo scartato (222 KB). Propagazione kepleriana locale (due corpi), aggiornamento ogni secondo, filtri Stazioni/Meteo/Navigazione GPS/Osservazione, sagome diverse per tipo, scheda con quota, velocità, periodo del giro, inclinazione, orbita completa tratteggiata e impronta di visibilità. ISS verificata/sostituita dalla posizione live wheretheiss.at (200, CORS `*`); se CelesTrak cade resta almeno l'ISS, se cade wheretheiss resta la propagazione. open-notify scartato: solo http, niente CORS, timeout. Limite onesto: propagazione semplificata (niente SGP4): con elementi di ~11 ore lo scarto misurato sull'ISS era ~194 km lungo l'orbita (quota/velocità/periodo corretti); elementi in cache 6 h.
 - **Condividi:** pulsante su mezzo selezionato e su vista/area; link con modalità, centro, zoom e mezzo (`?m=&lat=&lon=&z=&sel=`) che riapre la stessa vista e selezione; QR generato con libreria caricata solo al momento della condivisione (qrcode-generator 20 KB da CDN, zero peso all'avvio), copia link e Web Share API se disponibile.
 - **Playlist preferiti:** più playlist con nomi liberi (crea/rinomina/elimina), aggiungi mezzo a una o più playlist dalla scheda, lista con stato attuale (in volo/a terra, in navigazione/ferma, ultimo aggiornamento), rimozione, tutto in localStorage. Avvisi opzionali con permesso Notification solo mentre la pagina è aperta (decolli/atterraggi, salpi/arrivi): a pagina chiusa servirebbe un server push, che un sito statico non ha.
+
+
+## Completezza multi-fonte (build 20261229y)
+
+Verifiche dal vivo 2026-12-29 con `Origin: https://zambellimatteo.github.io`:
+
+### Aerei
+- **Unione adsb.lol + adsb.fi sul centro prioritario** (prima vinceva la prima
+  rotta): misurato raggio 250 nm, unione vs migliore singola — New York
+  690 vs 670, Roma 148 vs 145, Sydney 108 vs 103, Hawaii 66 vs 65,
+  San Paolo 97 vs 94, Tokyo 62 vs 61, Dubai 82 vs 81. Dedupe per hex,
+  vince la posizione più fresca (`seen_pos`).
+- **AvioADSB aggiunto** (`avioadsb.org/v1/point`, diretto CORS `*`, Roma
+  raggio 50 nm: 200, 13 aerei): anonimo max 100 nm, 1 richiesta/10 s,
+  100/giorno per rete → terza fonte solo sul centro prioritario da
+  zoom 6, con throttle 12 s, mai nella rotazione generale.
+- Scartati con evidenza: adsb.one 403 (anche via proxy), airplanes.live
+  403 API key, ADS-B Exchange 403, OpenSky CORS solo propria origin e
+  502 via entrambi i proxy, TheAirTraffic/planes.live non raggiungibili.
+- Centri deboli aggiunti (Africa, Asia centrale, Sud America interno,
+  Pacifico, Europa orientale), tetto vista mondiale 48→56 centri,
+  budget rete 11→13, coda copertura ogni 4 s. Retention aerei 12 min.
+
+### Navi
+- **Kystverket (Norvegia) aggiunto**: AIS ufficiale gratuito CORS `*`,
+  200 con ~3.100 navi / 2,6 MB → solo con Norvegia in vista da zoom 4,
+  cache 5 min. Open Waters resta la fonte mondiale costiera (box su
+  10 porti, prima 8), facha.dev su 6 porti (prima 4), Digitraffic Baltico.
+- Porti deboli aggiunti: Africa (Dakar, Abidjan, Mombasa, Dar es Salaam,
+  Maputo, Durban), Asia (Karachi, Chennai, Kolkata, Jakarta, Haiphong,
+  Busan, Kaohsiung, Vladivostok), Sud America (Valparaíso, Guayaquil,
+  Cartagena, Panama), Pacifico/Nord (Honolulu, Anchorage, Reykjavík,
+  Bergen, Tromsø, Murmansk). Dedupe per MMSI, retention 30 min.
+- Conteggi Open Waters campione (box 6°×8°): Rotterdam 9.107, Singapore
+  1.575, Genova 1.402, Oslo 1.152, New York 896, Santos 539, Tokyo 534,
+  Dubai 519, Sydney 503, Auckland 374, Cape Town 144, Lagos 0.
+
+### Satelliti
+- Gruppi CelesTrak aggiunti (pesi verificati): galileo 32, glo-ops 29,
+  beidou 37 (navigazione completa GPS+Galileo+GLONASS+BeiDou),
+  iridium-NEXT 80 + intelsat 54 (nuova categoria Comunicazione),
+  spire 72 (osservazione). Scartati per peso telefono: OneWeb 683/285 KB,
+  geo 550/222 KB, active 17.016/7,1 MB, Starlink: niente catalogo completo.
+
+### Limiti residui zona per zona
+- Aerei ottimi: Europa, Nord America, Giappone, Australia sud-est.
+  Buoni: Medio Oriente, Sud America costiero, Nuova Zelanda, Hawaii.
+  Radi/quasi vuoti: Amazzonia (Manaus 0), Africa interna (Lagos 0,
+  Nairobi 2), Asia centrale (Almaty 1), oceani (Azzorre 1): mancano
+  ricevitori volontari, nessuna fonte gratuita li copre.
+- Navi: costiere/portuali; pieno oceano scoperto (AIS satellitare a
+  pagamento). Lagos 0 anche per le navi nelle fonti gratuite.
+- Satelliti: gruppi principali, non decine di migliaia di oggetti.

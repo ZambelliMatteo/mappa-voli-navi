@@ -25,7 +25,7 @@ const map = L.map("map", {
 const tileOpts = {
   maxZoom:18, maxNativeZoom:16, keepBuffer:1,
   updateWhenIdle:false, updateWhenZooming:true,
-  attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
+  attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB · Navi Open Waters/facha.dev/Digitraffic/Kystverket · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
@@ -92,7 +92,8 @@ const satCats = {
   stazioni:{label:"Stazioni", color:"#facc15"},
   meteo:{label:"Meteo", color:"#38d6e8"},
   navigazione:{label:"Navigazione GPS", color:"#a78bfa"},
-  osservazione:{label:"Osservazione/Scienza", color:"#2ee59d"}
+  osservazione:{label:"Osservazione/Scienza", color:"#2ee59d"},
+  comunicazione:{label:"Comunicazione", color:"#ffb02e"}
 };
 const activeFlights = new Set(Object.keys(flightCats));
 const activeShips = new Set(Object.keys(shipCats));
@@ -321,7 +322,13 @@ const hubs = [
   [-33,151],[-37,175],[-27,153],[40,-74],[34,-118],[41,-87],[29,-95],[43,-79],[49,-123],[61,-150],
   [19,-99],[-23,-46],[-34,-58],[-12,-77],[4,-74],[6,3],[-26,28],[30,31],[33,-7],[55,37],[64,-21],
   [21,-157],[35,-106],[39,-98],[45,-75],[26,-80],[47,-122],[37,-122],[-6,107],[3,102],[23,90],
-  [-22.9,-43.2],[-33.4,-70.7],[-3.1,-60],[10.5,-66.9]
+  [-22.9,-43.2],[-33.4,-70.7],[-3.1,-60],[10.5,-66.9],
+  /* Aree deboli aggiunte build y (completezza): Africa, Asia centrale,
+     Sud America interno, Pacifico/Oceania, Europa orientale. */
+  [6.5,3.4],[-1.3,36.8],[-33.9,18.4],[9,38.7],[14.7,-17.4],[5.3,-4],[15.6,32.5],
+  [43.2,76.9],[41.3,69.2],[35.7,51.4],[24.9,67],[10.8,106.7],[20.9,105.8],
+  [-31.95,115.85],[-17.7,168.3],[-15.8,-47.9],[-8,-34.9],[-3.7,-38.5],[9,-79.5],
+  [64.8,-147.7],[59.9,30.3],[44.8,20.4],[64.15,-21.94],[35.9,14.4]
 ];
 /* Centri sudamericani GARANTITI: interrogati per primi a ogni refresh
    (se dentro l'area visibile). Verificato dal vivo 2026-12-29 via
@@ -335,7 +342,7 @@ const guaranteedCenters = [[-23,-46],[-22.9,-43.2],[-34,-58],[-33.4,-70.7],[-12,
 function queryCenters(){
   const z = map.getZoom(), b = viewBounds(0.1), c = map.getCenter();
   if(z >= 8) return [[c.lat, c.lng]];
-  const cap = z<=2 ? 48 : z===3 ? 32 : z===4 ? 24 : z===5 ? 14 : z===6 ? 8 : 3;
+  const cap = z<=2 ? 56 : z===3 ? 40 : z===4 ? 28 : z===5 ? 16 : z===6 ? 8 : 3;
   const south=clamp(b.getSouth(),-72,80), north=clamp(b.getNorth(),-72,80);
   const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
   const hDeg = Math.max(north-south, 2), wDeg = Math.max(east-west, 2);
@@ -380,7 +387,12 @@ const ports = [
   [49.28,-123.12],[-23.96,-46.33],[-34.6,-58.37],[6.45,3.4],[-33.92,18.42],[19.07,72.87],
   [51.5,0.5],[48.4,-4.5],[43.6,3.9],[39.5,2.9],[35.9,14.5],[44.8,20.5],[57.7,11.9],[53.3,-6.2],
   [25.8,-80.2],[32.8,-79.9],[42.35,-71.05],[47.6,-122.3],[19.2,-96.1],[-12.05,-77.15],[-22.9,-43.2],
-  [13.75,100.5],[10.8,106.7],[14.6,121],[34.7,135.4],[-36.85,174.8],[-31.95,115.85],[6.9,79.85]
+  [13.75,100.5],[10.8,106.7],[14.6,121],[34.7,135.4],[-36.85,174.8],[-31.95,115.85],[6.9,79.85],
+  /* Porti aree deboli build y: Africa, Sud America, Asia, Pacifico, Nord. */
+  [14.7,-17.4],[5.3,-4],[-4.05,39.67],[-6.8,39.28],[-25.97,32.57],[-29.87,31.05],
+  [24.8,67],[13.1,80.3],[22.5,88.3],[-6.1,106.88],[20.86,106.68],[35.1,129.04],[22.6,120.3],[43.1,131.9],
+  [-27.38,153.17],[-33,-71.6],[-2.28,-79.9],[10.4,-75.5],[9,-79.5],[17.98,-76.8],[23.1,-82.4],
+  [61.2,-149.9],[21.3,-157.85],[64.15,-21.94],[60.39,5.32],[69.65,18.96],[68.97,33.07]
 ];
 const cargoPrefixes = new Set(["FDX","UPS","GTI","CLX","BOX","ABW","MPH","NCA","CKS","KAL","CAL","EVA","UAE","QTR","THY","SIA","CPA","AHK","DHK","BCS","TAY","LCO","MSR","ICL","AZG","SRR","ABX","ATN","WGN","KFS","PAC","MNB","TUP","VDA","ADB"]);
 const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","SAM","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
@@ -401,12 +413,19 @@ const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
    bottiglia). airplanes.live diretto ora richiede API key (403
    "Missing or invalid API key", verificato 2026-12-29): rimosso.
    OpenSky: CORS solo per la propria origin, inutilizzabile. */
+let avioLastAt = 0;
 function flightRoutes(radius){
   return [
     {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
     {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
     {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.fi via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
+    {label:"adsb.fi via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    /* AvioADSB (build y): diretto con CORS *, verificato dal vivo
+       2026-12-29 (Roma raggio 50 nm: 200, 13 aerei). Anonimo: raggio
+       max 100 nm, 1 richiesta/10 s, 100/giorno per rete: usato solo
+       come terza fonte sul centro prioritario da vicino, con throttle,
+       mai nella rotazione generale. */
+    {label:"AvioADSB", quota:true, url:(lat,lon)=>`https://avioadsb.org/v1/point/${lat.toFixed(2)}/${lon.toFixed(2)}/${Math.min(radius,100)}`}
   ];
 }
 function countInArea(respectFilters=true){
@@ -454,6 +473,10 @@ async function loadFlights(signal){
       const item = {hex:a.hex, flight:a.flight, r:a.r, t:a.t, lat:a.lat, lon:a.lon,
         track:a.track, gs:a.gs, alt_baro:a.alt_baro,
         category:classifyFlight(a,militaryIds), source:label, seenAt:Date.now(), _h:stableHash(a.hex)};
+      /* Dedupe multi-fonte: vince la posizione più fresca (seen_pos). */
+      const prev = found.get(a.hex.toLowerCase());
+      if(prev && (prev.seenPos ?? 99) < (a.seen_pos ?? 99) && Date.now()-prev.seenAt < 20000) continue;
+      item.seenPos = a.seen_pos;
       found.set(a.hex.toLowerCase(), item);
       flights.set(a.hex.toLowerCase(), item);
     }
@@ -474,28 +497,46 @@ async function loadFlights(signal){
      vince e le altre vengono annullate. Timeout breve (7 s): su 4G una
      rotta lenta non deve bloccare le altre. Cooldown ignorato qui: è
      l'area che l'utente sta guardando. */
+  /* Centro prioritario: UNIONE multi-fonte (build y). Prima vinceva la
+     prima rotta e basta; misurato dal vivo 2026-12-29 l'unione
+     adsb.lol+adsb.fi aggiunge aerei reali (New York 690 unione vs 670
+     migliore singola, Roma 148 vs 145, Sydney 108 vs 103, Hawaii 66
+     vs 65). Le due reti viaggiano su proxy diversi in parallelo; se una
+     cade, fallback sull'altro proxy; AvioADSB terza fonte da vicino. */
   const fetchPriority = async ([lat,lon]) => {
     const hit = cachedData(lat,lon);
-    if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); return; }
-    const ctls = routes.map(()=>new AbortController());
-    const onAbort = ()=>ctls.forEach(c=>c.abort());
-    if(signal.aborted) throw new Error("abort");
-    signal.addEventListener("abort", onAbort, {once:true});
-    try{
-      const winner = await Promise.any(routes.map(async (route,i)=>{
-        try{
-          const data = await fetchJson(route.url(lat,lon), 7000, ctls[i].signal, 180000);
-          sourceOk(route.label);
-          return {data, label:route.label, i};
-        }catch(e){ if(!ctls[i].signal.aborted) sourceFailed(route.label, e); throw e; }
-      }));
-      ctls.forEach((c,i)=>{ if(i!==winner.i) c.abort(); });
-      ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
-      merge(winner.data, winner.label);
-    }catch(e){
-      errors++;
-      if(signal.aborted) throw e;
-    } finally { signal.removeEventListener("abort", onAbort); }
+    if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); }
+    const proxyRoutes = routes.filter(r=>!r.quota);
+    const primary = [proxyRoutes[0], proxyRoutes[3]]; /* lol/link + fi/site */
+    const fallback = [proxyRoutes[1], proxyRoutes[2]];
+    let got = hit ? 1 : 0;
+    const tryRoute = async route => {
+      const data = await fetchJson(route.url(lat,lon), 7000, signal, 180000);
+      sourceOk(route.label); got++; ok++;
+      loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
+      merge(data, route.label);
+    };
+    if(!hit){
+      const res = await Promise.allSettled(primary.map(tryRoute));
+      if(signal.aborted) throw new Error("abort");
+      res.forEach((r,i)=>{ if(r.status==="rejected"){ errors++; sourceFailed(primary[i].label, r.reason); } });
+      if(got < 2){
+        for(const route of fallback){
+          if(got >= 2) break;
+          try{ await tryRoute(route); }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
+        }
+      }
+    }
+    /* AvioADSB: solo da vicino (raggio anonimo max 100 nm), throttle
+       12 s, in parallelo senza bloccare: aggiunge chi manca alle altre. */
+    const avio = routes.find(r=>r.quota);
+    if(avio && z>=6 && Date.now()-avioLastAt > 12000 && sourceReady(avio.label)){
+      avioLastAt = Date.now();
+      fetchJson(avio.url(lat,lon), 7000, null, 60000).then(data=>{
+        sourceOk(avio.label); merge(data, avio.label);
+      }).catch(e=>sourceFailed(avio.label, e));
+    }
+    if(!got) errors++;
   };
   await fetchPriority(priority);
   if(signal.aborted) throw new Error("abort");
@@ -529,11 +570,12 @@ async function loadFlights(signal){
   const jobs = centers.slice(1).map(([lat,lon], idx) => async () => {
     const hit = cachedData(lat,lon);
     if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); return; }
-    if(networkOk >= 11) return;
-    const ordered = routes.map((_,k)=>routes[(idx+k)%routes.length]);
+    if(networkOk >= 13) return;
+    const pool = routes.filter(r=>!r.quota);
+    const ordered = pool.map((_,k)=>pool[(idx+k)%pool.length]);
     for(const route of ordered){
       if(!sourceReady(route.label)) continue;
-      if(networkOk >= 11) return;
+      if(networkOk >= 13) return;
       try{
         const data = await fetchJson(route.url(lat,lon), 7000, signal, 180000);
         sourceOk(route.label); ok++; networkOk++;
@@ -559,7 +601,7 @@ function startCoverageQueue(missing, radius, militaryIds){
   clearTimeout(coverageTimer);
   const gen = ++coverageGen;
   if(!missing.length || mode!=="voli") return;
-  const routes = flightRoutes(radius);
+  const routes = flightRoutes(radius).filter(r=>!r.quota);
   let idx = 0;
   const step = async () => {
     if(gen !== coverageGen || mode!=="voli" || paused || document.hidden) return;
@@ -583,10 +625,10 @@ function startCoverageQueue(missing, radius, militaryIds){
         break;
       }catch(e){ sourceFailed(route.label, e); }
     }
-    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 5000);
+    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 4000);
     else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ${countInArea()} aerei · copertura completa`);
   };
-  coverageTimer = setTimeout(step, 5000);
+  coverageTimer = setTimeout(step, 4000);
 }
 function shipCategory(type){
   const t=Number(type);
@@ -626,9 +668,9 @@ async function loadShips(signal){
   const inside = ports.filter(p=>inView(p[0],p[1],b));
   const chosen=[];
   const minSep = z<=2 ? 1400000 : z<=3 ? 900000 : z<=4 ? 550000 : 300000;
-  for(const p of inside){ if(chosen.length>=8) break;
+  for(const p of inside){ if(chosen.length>=10) break;
     if(chosen.every(q=>map.distance(q,p)>minSep)) chosen.push(p); }
-  for(const p of inside){ if(chosen.length>=8) break; if(!chosen.includes(p)) chosen.push(p); }
+  for(const p of inside){ if(chosen.length>=10) break; if(!chosen.includes(p)) chosen.push(p); }
   let boxes;
   if(z>=6){
     /* Zoomati: tasselli sul viewport, ciascuno entro il limite fonte. */
@@ -662,7 +704,7 @@ async function loadShips(signal){
      gira sempre a zoom largo come copertura parallela, così se Open
      Waters è in rate-limit le navi compaiono lo stesso. Cache 2 min. */
   if(!signal.aborted && sourceReady("facha")){
-    const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,4));
+    const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,6));
     const jobs = fachaPorts.map(([lat,lon]) => async () => {
       try{
         const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,8000,signal,120000);
@@ -692,6 +734,27 @@ async function loadShips(signal){
           heading:p.heading,destination:m.destination,eta:m.eta,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
       }
     }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("digitraffic", e); }
+  }
+  /* Kystverket (Norvegia, build y): AIS ufficiale gratuito, CORS *,
+     verificato dal vivo 2026-12-29: 200, ~3.100 navi, 2,6 MB.
+     Solo quando la Norvegia è in vista e da zoom 4, cache 5 min:
+     il peso non deve gravare sulle altre viste. Geometria LineString
+     (scia breve): posizione = ultimo punto. */
+  if(z>=4 && b.intersects(L.latLngBounds([57,3],[72,33])) && !signal.aborted && sourceReady("kystverket")){
+    try{
+      const data=await fetchJson("https://kystdatahuset.kystverket.no/ws/api/ais/realtime/geojson",15000,signal,300000);
+      ok++; sourceOk("kystverket");
+      for(const f of data.features||[]){
+        const p=f.properties||{}, coords=f.geometry?.coordinates||[];
+        const last=Array.isArray(coords[0]) ? coords[coords.length-1] : coords;
+        if(!last) continue;
+        addShip(found,{mmsi:p.mmsi,name:p.ship_name,type:p.ship_type,lat:last[1],lon:last[0],
+          sog:p.speed,cog:p.cog>=360?undefined:p.cog,heading:p.true_heading>=511?undefined:p.true_heading,
+          destination:p.destination,imo:p.imo||undefined,callSign:p.callsign,source:"Kystverket AIS",positionAt:p.date_time_utc});
+      }
+      for(const [id,x] of found) ships.set(id,x);
+      renderMarkers();
+    }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("kystverket", e); }
   }
   /* Dati recenti noti restano visibili se una fonte salta un giro. */
   const cutoff = Date.now() - 30*60*1000;
@@ -2193,6 +2256,12 @@ function drawSatShape(ctx, cat, s, color){
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.arc(0,u*.75,u*.3,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
     ctx.beginPath(); ctx.arc(0,u*.75,u*.52,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
+  } else if(cat === "comunicazione"){ /* comunicazione: parabola grande */
+    panel(-1,-.42); panel(.42,1);
+    ctx.beginPath(); ctx.rect(-u*.34,-u*.34,u*.68,u*.68); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,u*.55,u*.55,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,u*.2); ctx.lineTo(0,u*.95); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,u*.95,u*.12,0,7); ctx.fillStyle="#fff"; ctx.fill(); ctx.stroke();
   } else { /* osservazione/scienza: telescopio/sensore */
     panel(-1,-.42); panel(.42,1);
     ctx.beginPath(); ctx.moveTo(-u*.3,-u*.75); ctx.lineTo(u*.3,-u*.75); ctx.lineTo(u*.18,u*.55);
@@ -2204,6 +2273,17 @@ const SAT_GROUPS = [
   {group:"stations", cat:"stazioni"},
   {group:"weather", cat:"meteo"},
   {group:"gps-ops", cat:"navigazione"},
+  /* Completezza build y, pesi verificati dal vivo 2026-12-29 (CORS *):
+     galileo 32/13 KB, glo-ops 29/12 KB, beidou 37/15 KB,
+     iridium-NEXT 80/33 KB, intelsat 54/22 KB, spire 72/31 KB.
+     Scartati per peso: starlink/oneweb (683 solo OneWeb, 285 KB),
+     geo 550/222 KB, active 17.016/7,1 MB: niente catalogo completo. */
+  {group:"galileo", cat:"navigazione"},
+  {group:"glo-ops", cat:"navigazione"},
+  {group:"beidou", cat:"navigazione"},
+  {group:"iridium-NEXT", cat:"comunicazione"},
+  {group:"intelsat", cat:"comunicazione"},
+  {group:"spire", cat:"osservazione"},
   {group:"science", cat:"osservazione"}
 ];
 let satTimer = null, satLoaded = false, satLoading = null, issLive = null, issLiveAt = 0;
@@ -2248,7 +2328,7 @@ async function loadSatellites(){
   satLoading = (async ()=>{
     let groups = null;
     try{
-      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements")||"null");
+      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements-y")||"null");
       if(cached && Date.now()-cached.t < 6*3600*1000) groups = cached.groups;
     }catch(e){}
     if(!groups){
@@ -2258,7 +2338,7 @@ async function loadSatellites(){
         if(Array.isArray(data) && data.length) groups[g.group] = data;
       }));
       if(!Object.keys(groups).length) groups = null;
-      else try{ localStorage.setItem("waradar-sat-elements", JSON.stringify({t:Date.now(), groups})); }catch(e){}
+      else try{ localStorage.setItem("waradar-sat-elements-y", JSON.stringify({t:Date.now(), groups})); }catch(e){}
     }
     satellites.clear();
     if(groups){
