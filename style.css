@@ -233,3 +233,41 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   .icon-btn .ic{width:18px;height:18px}
   .settings-avatar{width:58px;height:58px}
 }
+
+/* Build x: satelliti, playlist, condividi, foto, azioni scheda */
+.mode-switch button{padding:9px 13px}
+.mode-switch button#modeSats[aria-pressed="true"]{background:#a78bfa}
+.quick-actions{position:absolute;z-index:1000;top:calc(78px + env(safe-area-inset-top));right:10px;display:flex;gap:8px}
+.quick-actions .icon-btn{border-radius:50%}
+.sat-count{color:#a78bfa}.group-icon.sat{color:#a78bfa}.ic-detail.sat{color:#a78bfa}
+.detail-actions{display:flex;gap:8px;margin-top:10px}
+.detail-actions button,.pl-create button,.share-body .set-actions button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);background:var(--chip);color:var(--text);border-radius:999px;padding:8px 14px;font-weight:750;cursor:pointer}
+.detail-actions button.saved{color:var(--accent);border-color:var(--accent)}
+.flight-photo{margin:8px 0;border-radius:14px;overflow:hidden;border:1px solid var(--border);background:var(--chip)}
+.flight-photo img{display:block;width:100%;max-height:180px;object-fit:cover}
+.flight-photo figcaption{font-size:11px;color:var(--muted);padding:5px 9px}
+.flight-photo figcaption a{color:var(--muted)}
+.playlists-panel,.share-panel,.addto-panel{z-index:1003}
+.pl-create{display:flex;gap:8px;margin-bottom:10px}
+.pl-create input,.share-body input{flex:1;min-width:0;border:1px solid var(--border);background:var(--chip);color:var(--text);border-radius:12px;padding:10px 12px;font:inherit}
+.pl-card{border:1px solid var(--border);border-radius:16px;padding:10px 12px;margin-bottom:10px;background:rgba(255,255,255,.03)}
+.pl-head{display:flex;align-items:center;gap:6px}
+.pl-head strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-head .icon-btn{width:30px;height:30px;flex:none}
+.pl-item{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);cursor:pointer}
+.pl-item .pl-main{flex:1;min-width:0}
+.pl-item .pl-label{font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl-item .pl-state{font-size:12px;color:var(--muted)}
+.pl-item .icon-btn{width:28px;height:28px;flex:none}
+.pl-empty{color:var(--muted);font-size:13px;padding:6px 0}
+.addto-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--border);background:var(--chip);color:var(--text);border-radius:14px;padding:11px 13px;margin-bottom:8px;font-weight:700;cursor:pointer}
+.addto-row .ic{margin-left:auto;color:var(--accent)}
+.share-body{display:flex;flex-direction:column;align-items:center;gap:12px}
+.share-body canvas{background:#fff;border-radius:14px;padding:8px;width:220px;height:220px}
+.share-body input{width:100%}
+.share-body .set-actions{justify-content:center}
+@media(max-width:430px){
+  .mode-switch button{padding:8px 10px;font-size:14px}
+  .quick-actions{top:calc(74px + env(safe-area-inset-top));right:8px}
+  .sat-count{font-size:13px}
+}

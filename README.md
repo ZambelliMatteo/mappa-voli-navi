@@ -1,4 +1,4 @@
-# WARadar — voli e navi in tempo reale
+# WARadar — voli, navi e satelliti in tempo reale
 
 WARadar è il nome del sito (titolo pagina, intestazione e README). L'URL resta https://zambellimatteo.github.io/mappa-voli-navi/ perché la repository GitHub si chiama ancora `mappa-voli-navi`: rinominarla cambierebbe l'URL e va deciso a parte.
 
@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229t` (visibile nel pannello filtri; asset con query `?v=20261229t` per evitare cache vecchie).
+Build corrente: `20261229x` (visibile nel pannello filtri; asset con query `?v=20261229x` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -136,3 +136,11 @@ Matteo chiede le rotte anche per le navi e, per gli aerei militari, un messaggio
 Se la destinazione si risolve: scheda con porto (nome + LOCODE), destinazione dichiarata grezza, distanza in linea retta, arrivo stimato a velocità attuale (se ≥2 nodi) ed ETA dichiarata via AIS quando futura e recente (le ETA vecchie vengono nascoste); sulla mappa curva liscia tratteggiata dalla nave al porto, dichiarata come **stima verso la destinazione dichiarata, non percorso reale** (canali, rotte obbligate e soste lo allungano), ridisegnata a ogni refresh posizione come per gli aerei; se la nave è già in zona porto (<15 km) niente curva, solo marcatore e nota. Se la destinazione non si risolve, è sporca o incoerente (>20.000 km): "Destinazione non disponibile", senza inventare nulla. Navi militari senza destinazione riconoscibile: messaggio dedicato.
 
 Aerei militari: la scheda non cerca più la rotta e non mostra errori; scrive "Rotta non disponibile — Per gli aerei militari origine e destinazione non sono pubbliche: non è possibile sapere che rotta abbia."
+
+## Build 20261229x — scia, foto, satelliti, condividi, playlist
+
+- **Scia:** storico posizioni in sessione del mezzo selezionato (punto ogni ≥20 s se spostato, max 80 punti/45 min, potatura memoria), linea che sfuma dietro aereo/nave. Solo dati visti in questa sessione: all'apertura la scia parte da zero.
+- **Foto aereo (pigra):** solo all'apertura della scheda, miniatura piccola con credito da planespotters.net, timeout 6 s e cache per registrazione. Limite verificato 2026-12-29: la fonte ha CORS `*` ma la sua policy User-Agent rifiuta richieste server/proxy (403 con UA generico e con UA browser via curl; il browser non può impostare l'UA) e airport-data.com non invia CORS (Cloudflare via proxy). Quindi tentativo leggero: se risponde bene, altrimenti la scheda resta senza foto, senza attese né peso.
+- **Satelliti (terza modalità):** elementi orbitali CelesTrak GP JSON verificati dal vivo 2026-12-29 con Origin GitHub Pages (CORS `*`, senza chiave): stations 7 KB, weather 30 KB, gps-ops 13 KB, science 18 KB; gruppo geo scartato (222 KB). Propagazione kepleriana locale (due corpi), aggiornamento ogni secondo, filtri Stazioni/Meteo/Navigazione GPS/Osservazione, sagome diverse per tipo, scheda con quota, velocità, periodo del giro, inclinazione, orbita completa tratteggiata e impronta di visibilità. ISS verificata/sostituita dalla posizione live wheretheiss.at (200, CORS `*`); se CelesTrak cade resta almeno l'ISS, se cade wheretheiss resta la propagazione. open-notify scartato: solo http, niente CORS, timeout. Limite onesto: propagazione semplificata (niente SGP4): con elementi di ~11 ore lo scarto misurato sull'ISS era ~194 km lungo l'orbita (quota/velocità/periodo corretti); elementi in cache 6 h.
+- **Condividi:** pulsante su mezzo selezionato e su vista/area; link con modalità, centro, zoom e mezzo (`?m=&lat=&lon=&z=&sel=`) che riapre la stessa vista e selezione; QR generato con libreria caricata solo al momento della condivisione (qrcode-generator 20 KB da CDN, zero peso all'avvio), copia link e Web Share API se disponibile.
+- **Playlist preferiti:** più playlist con nomi liberi (crea/rinomina/elimina), aggiungi mezzo a una o più playlist dalla scheda, lista con stato attuale (in volo/a terra, in navigazione/ferma, ultimo aggiornamento), rimozione, tutto in localStorage. Avvisi opzionali con permesso Notification solo mentre la pagina è aperta (decolli/atterraggi, salpi/arrivi): a pagina chiusa servirebbe un server push, che un sito statico non ha.

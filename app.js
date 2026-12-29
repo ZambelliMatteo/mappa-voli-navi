@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229w";
+const BUILD = "20261229x";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -41,6 +41,7 @@ map.createPane("vehiclePane"); map.getPane("vehiclePane").style.zIndex = 460;
 map.getPane("weatherPane").style.pointerEvents = "none";
 map.getPane("vehiclePane").style.pointerEvents = "none";
 const routeLayer = L.layerGroup().addTo(map);
+const trailLayer = L.layerGroup().addTo(map);
 
 function makeOverlay(paneName){
   const canvas = document.createElement("canvas");
@@ -87,9 +88,16 @@ const shipCats = {
   militari:{label:"Militari", color:"#ff5c7a"},
   altre:{label:"Altre", color:"#e2e8f0"}
 };
+const satCats = {
+  stazioni:{label:"Stazioni", color:"#facc15"},
+  meteo:{label:"Meteo", color:"#38d6e8"},
+  navigazione:{label:"Navigazione GPS", color:"#a78bfa"},
+  osservazione:{label:"Osservazione/Scienza", color:"#2ee59d"}
+};
 const activeFlights = new Set(Object.keys(flightCats));
 const activeShips = new Set(Object.keys(shipCats));
-let flights = new Map(), ships = new Map();
+const activeSats = new Set(Object.keys(satCats));
+let flights = new Map(), ships = new Map(), satellites = new Map();
 /* Cache persistente mezzi recenti: alla riapertura la mappa è già popolata
    mentre la copertura si ricarica in background. Solo campi essenziali. */
 try{
@@ -109,7 +117,7 @@ function persistFlights(){
 }
 let paused = false, detailOpenSince = 0;
 let mode = "voli";
-try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi") mode = saved; }catch(e){}
+try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi"||saved==="satelliti") mode = saved; }catch(e){}
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
 let selected = null;
 let selectedRoute = null; /* {hex,o,d,lat,lon}: rotta da ridisegnare a ogni refresh posizione */
@@ -142,7 +150,7 @@ let settings = {...DEFAULT_SETTINGS};
 try{ const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)||"null");
   if(saved && typeof saved==="object") settings = {...DEFAULT_SETTINGS, ...saved};
 }catch(e){}
-if(settings.defaultMode==="voli" || settings.defaultMode==="navi") mode = settings.defaultMode;
+if(["voli","navi","satelliti"].includes(settings.defaultMode)) mode = settings.defaultMode;
 function saveSettings(){
   try{ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; }
   catch(e){ const m=$("#settingsMsg"); if(m) m.textContent="Memoria del browser piena: riduci o rimuovi l'avatar."; return false; }
@@ -406,10 +414,10 @@ function countInArea(respectFilters=true){
      della vista: coerente con ciò che si vede, niente salti da pad. */
   const vb = map.getBounds();
   let n = 0;
-  if(mode==="voli") for(const a of flights.values())
-    if(inView(a.lat,a.lon,vb) && (!respectFilters || activeFlights.has(a.category))) n++;
-  else for(const x of ships.values())
-    if(inView(x.lat,x.lon,vb) && (!respectFilters || activeShips.has(x.category))) n++;
+  const src = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
+  const act = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
+  for(const x of src)
+    if(inView(x.lat,x.lon,vb) && (!respectFilters || act.has(x.category))) n++;
   return n;
 }
 async function loadFlights(signal){
@@ -842,6 +850,7 @@ let gesturing = false; /* durante pan/pinch: contatore congelato, niente salti *
    si svuota oltre 900 sprite (cambio zoom/misure). */
 const spriteCache = new Map();
 function vehicleSprite(kind, cat, type, s, headingDeg){
+  if(kind==="sat") s = Math.max(s, 14); /* pannelli leggibili anche a zoom largo */
   const bucket = ((Math.round(headingDeg/10) % 36) + 36) % 36;
   const variant = kind==="flight"
     ? (cat==="altri" ? (heliTypes.has((type||"").toUpperCase()) ? "heli" : "prop") : cat)
@@ -855,6 +864,7 @@ function vehicleSprite(kind, cat, type, s, headingDeg){
   const c = canvas.getContext("2d");
   c.scale(DPR, DPR); c.translate(dim/2, dim/2); c.rotate(bucket*10*Math.PI/180);
   if(kind==="flight") drawFlightShape(c, cat, type, s, flightCats[cat].color);
+  else if(kind==="sat") drawSatShape(c, cat, Math.max(s,13), satCats[cat].color);
   else drawShipShape(c, cat, s, shipCats[cat].color);
   sp = {canvas, dim};
   spriteCache.set(key, sp);
@@ -889,8 +899,9 @@ function drawVehicles(){
      ridisegno. */
   const vis = [], catCounts = {};
   let exactCount = 0;
-  const source = mode==="voli" ? flights.values() : ships.values();
-  const active = mode==="voli" ? activeFlights : activeShips;
+  const source = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
+  const active = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
+  if(mode!=="satelliti") for(const it of source) recordTrail(mode==="voli"?"flight":"ship", mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon);
   for(const it of source){
     if(!inView(it.lat,it.lon,drawB)) continue;
     if(inView(it.lat,it.lon,exactB)){
@@ -914,6 +925,10 @@ function drawVehicles(){
       const sp = vehicleSprite("flight", it.category, it.t, s, Number.isFinite(it.track)?it.track:0);
       ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
       drawnItems.push({x, y, item:it, kind:"flight"});
+    } else if(mode==="satelliti"){
+      const sp = vehicleSprite("sat", it.category, null, s, Number.isFinite(it.heading)?it.heading:0);
+      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
+      drawnItems.push({x, y, item:it, kind:"sat"});
     } else {
       const hdg = Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
                 : Number.isFinite(it.cog) ? it.cog : 0;
@@ -942,7 +957,7 @@ map.on("click", e=>{
     const dist = Math.hypot(d.x-e.containerPoint.x, d.y-e.containerPoint.y);
     if(dist < bestD){ bestD = dist; best = d; }
   }
-  if(best) best.kind==="flight" ? showFlight(best.item) : showShip(best.item);
+  if(best) best.kind==="flight" ? showFlight(best.item) : best.kind==="sat" ? showSat(best.item) : showShip(best.item);
 });
 let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = false;
 /* Contatore stabile: congelato durante il gesto e limitato a un
@@ -966,13 +981,18 @@ function updateCounts(exactCount, catCounts){
   lastCountsKey = key;
   $("#planeCountNum").textContent = mode==="voli"?exactCount:0;
   $("#shipCountNum").textContent = mode==="navi"?exactCount:0;
+  $("#satCountNum").textContent = mode==="satelliti"?exactCount:0;
   $(".plane-count").hidden = mode !== "voli";
   $(".ship-count").hidden = mode !== "navi";
+  $(".sat-count").hidden = mode !== "satelliti";
   for(const k of Object.keys(flightCats)){
     const el = $("#count-flight-"+k); if(el) el.textContent = mode==="voli" ? (catCounts[k]||0) : el.textContent;
   }
   for(const k of Object.keys(shipCats)){
     const el = $("#count-ship-"+k); if(el) el.textContent = mode==="navi" ? (catCounts[k]||0) : el.textContent;
+  }
+  for(const k of Object.keys(satCats)){
+    const el = $("#count-sat-"+k); if(el) el.textContent = mode==="satelliti" ? (catCounts[k]||0) : el.textContent;
   }
 }
 
@@ -1195,14 +1215,15 @@ function makeChips(el, cats, active, kind){
 }
 makeChips($("#flightFilters"), flightCats, activeFlights, "flight");
 makeChips($("#shipFilters"), shipCats, activeShips, "ship");
+makeChips($("#satFilters"), satCats, activeSats, "sat");
 const panel=$("#panel"), filtersBtn=$("#filtersBtn");
 function setPanel(open){ panel.classList.toggle("closed",!open); filtersBtn.setAttribute("aria-expanded",String(open)); }
 setPanel(window.innerWidth >= 760);
 filtersBtn.onclick=()=>setPanel(panel.classList.contains("closed"));
 function updateHidden(){
-  const hidden = mode==="voli"
-    ? Object.keys(flightCats).length-activeFlights.size
-    : Object.keys(shipCats).length-activeShips.size;
+  const hidden = mode==="voli" ? Object.keys(flightCats).length-activeFlights.size
+    : mode==="navi" ? Object.keys(shipCats).length-activeShips.size
+    : Object.keys(satCats).length-activeSats.size;
   $("#hiddenCount").textContent=hidden?`(${hidden} nascoste)`:"";
 }
 updateHidden();
@@ -1211,15 +1232,19 @@ function setMode(next, refreshNow=true){
   try{ localStorage.setItem("mappa-voli-navi-mode", mode); }catch(e){}
   $("#modeFlights").setAttribute("aria-pressed", String(mode==="voli"));
   $("#modeShips").setAttribute("aria-pressed", String(mode==="navi"));
+  $("#modeSats").setAttribute("aria-pressed", String(mode==="satelliti"));
   $("#flightGroup").hidden = mode !== "voli";
   $("#shipGroup").hidden = mode !== "navi";
-  $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : "Cerca MSC o MMSI…";
-  $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers();
+  $("#satGroup").hidden = mode !== "satelliti";
+  $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : mode==="navi" ? "Cerca MSC o MMSI…" : "Cerca ISS o NOAA…";
+  $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers(); trailLayer.clearLayers();
+  if(mode==="satelliti") startSatellites(); else stopSatellites();
   updateHidden(); renderMarkers(true);
   if(refreshNow && !paused) scheduleRefresh(0);
 }
 $("#modeFlights").onclick = ()=>{ if(mode!=="voli") setMode("voli"); };
 $("#modeShips").onclick = ()=>{ if(mode!=="navi") setMode("navi"); };
+$("#modeSats").onclick = ()=>{ if(mode!=="satelliti") setMode("satelliti"); };
 const regions={world:[[28,12],2],europe:[[49,14],4],americas:[[18,-92],3],africa:[[6,20],3],asia:[[31,92],3],oceania:[[-27,146],4]};
 document.querySelectorAll("[data-region]").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("[data-region]").forEach(x=>x.classList.toggle("active",x===b));
@@ -1260,7 +1285,7 @@ $("#refreshBtn").onclick = async ()=>{
     manualRefreshing = false;
   }
 };
-$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; selectedShipRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); scheduleRefresh(400); };
+$("#detailClose").onclick=()=>{ $("#detail").hidden=true; selected=null; selectedRoute=null; selectedShipRoute=null; detailToken++; detailOpenSince=0; routeLayer.clearLayers(); trailLayer.clearLayers(); scheduleRefresh(400); };
 function setStatus(text){ if(gesturing) return; /* niente testo/contatore che cambia durante pan/pinch */ $("#status").textContent=text; }
 function distanceText(lat,lon){
   if(!userLatLng) return "";
@@ -1575,6 +1600,7 @@ function syncSelectedRoute(){
     const s=ships.get(selectedShipRoute.mmsi);
     if(!s || (s.lat===selectedShipRoute.lat && s.lon===selectedShipRoute.lon)) return;
     renderShipRoute(s); /* curva e ETA seguono la nave, stesso dato dell'icona */
+    drawTrail("ship",selectedShipRoute.mmsi);
     return;
   }
   if(!selectedRoute || mode!=="voli") return;
@@ -1586,6 +1612,7 @@ function syncSelectedRoute(){
   const best=selectedRoute.candidates?chooseRoute(selectedRoute.candidates,a):null;
   if(best){ selectedRoute.o=best.o; selectedRoute.d=best.d; selectedRoute.meta=best.meta; }
   const plaus=drawFlightRoute(selectedRoute.o, selectedRoute.d, a);
+  drawTrail("flight",selectedRoute.hex);
   const key=`${plaus.level}|${selectedRoute.o.icao_code}-${selectedRoute.d.icao_code}|${selectedRoute.meta?.agree}`;
   if(key!==selectedRoute.renderKey){
     selectedRoute.level=plaus.level; selectedRoute.renderKey=key;
@@ -1606,8 +1633,12 @@ async function showFlight(a){
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
     · Velocità: <strong>${fmtSpeed(a.gs)}</strong>
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
-    ${distanceText(a.lat,a.lon)}<p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>`;
+    ${distanceText(a.lat,a.lon)}<div id="flightPhoto"></div><p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>
+    ${detailActionsHtml("flight",String(a.hex).toLowerCase(),name)}`;
   $("#detail").hidden=false;
+  bindDetailActions("flight",String(a.hex).toLowerCase(),name);
+  drawTrail("flight",String(a.hex).toLowerCase());
+  loadFlightPhoto(a.r, token);
   if(a.category==="militari"){
     /* Militari: niente errore e niente ricerca rotta (richiesta Matteo
        2026-12-29): è normale che origine/destinazione non siano note. */
@@ -1913,8 +1944,11 @@ function showShip(s){
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong></p>
-    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>`;
+    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
+    ${detailActionsHtml("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi))}`;
   $("#detail").hidden=false;
+  bindDetailActions("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi));
+  drawTrail("ship",String(s.mmsi));
   renderShipRoute(s);
 }
 
@@ -1922,6 +1956,7 @@ function showShip(s){
 function refreshInterval(){ const z=map.getZoom(); return z<=3?60000 : z<=6?35000 : 18000; }
 async function refresh(){
   if(paused || document.hidden) return;
+  if(mode==="satelliti"){ await refreshSatellites(); checkFavorites(); tryOpenPending(); return; }
   const gen = ++refreshGen;
   if(refreshCtl) refreshCtl.abort(); /* annulla le fetch obsolete */
   refreshCtl = new AbortController();
@@ -1932,6 +1967,7 @@ async function refresh(){
     await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
     if(gen !== refreshGen || signal.aborted) return;
     renderMarkers(); /* aggiorna solo i marker: mai ricentrare la mappa qui */
+    checkFavorites(); tryOpenPending();
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
     /* Conteggio NELL'AREA VISIBILE, coerente col contatore in alto: prima
        lo status diceva "in quest'area 40 aerei" (totale in memoria) mentre il
@@ -2001,6 +2037,11 @@ async function search(){
     if(f){ map.setView([f.lat,f.lon],Math.max(map.getZoom(),7)); showFlight(f); setPanel(false); return; }
     setStatus(`Nessun volo trovato per “${q}” nell'area caricata`); return;
   }
+  if(mode==="satelliti"){
+    const sat=[...satellites.values()].find(x=>(x.name||"").toLowerCase().includes(ql)||String(x.norad)===q);
+    if(sat){ map.setView([sat.lat,sat.lon],Math.max(map.getZoom(),3)); showSat(sat); setPanel(false); return; }
+    setStatus(`Nessun satellite trovato per “${q}”`); return;
+  }
   const s=[...ships.values()].find(x=>String(x.mmsi)===q||(x.name||"").toLowerCase().includes(ql));
   if(s){ map.setView([s.lat,s.lon],Math.max(map.getZoom(),8)); showShip(s); setPanel(false); return; }
   setStatus("Cerco nelle fonti live…");
@@ -2052,8 +2093,532 @@ const onViewportChange = ()=>{
 window.addEventListener("orientationchange", onViewportChange);
 if(window.visualViewport) window.visualViewport.addEventListener("resize", onViewportChange);
 
+/* init in fondo, dopo il modulo build x */
+
+/* ---------- Build x: scia, foto, satelliti, condividi, playlist ----------
+   Tutto pigro/modulare: foto solo all'apertura scheda, elementi orbitali
+   solo entrando in modalità Satelliti, libreria QR solo premendo
+   Condividi. Niente peso all'avvio per funzioni non usate. */
+
+/* --- Scia: storico posizioni in sessione del mezzo selezionato ---
+   Registrata per i mezzi caricati (punto solo se spostato abbastanza e
+   non più di uno ogni 20 s, max 80 punti/mezzo, potatura oltre 45 min
+   e oltre 4000 mezzi): memoria contenuta anche con migliaia di aerei. */
+const trailStore = new Map();
+function recordTrail(kind, id, lat, lon){
+  if(!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const key = kind+":"+id, now = Date.now();
+  let pts = trailStore.get(key);
+  if(!pts){
+    if(trailStore.size > 4000){ /* pota i più vecchi */
+      let n = 0; for(const k of trailStore.keys()){ trailStore.delete(k); if(++n >= 800) break; }
+    }
+    pts = []; trailStore.set(key, pts);
+  }
+  const last = pts[pts.length-1];
+  if(last && now-last.t < 20000) { last.lat = lat; last.lon = lon; return; }
+  if(last && Math.abs(last.lat-lat) < 0.002 && Math.abs(last.lon-lon) < 0.002) return;
+  pts.push({lat, lon, t:now});
+  while(pts.length > 80 || (pts.length && now-pts[0].t > 45*60*1000)) pts.shift();
+}
+function drawTrail(kind, id){
+  trailLayer.clearLayers();
+  const pts = trailStore.get(kind+":"+id) || [];
+  if(pts.length < 2) return;
+  const color = kind==="ship" ? "#38d6e8" : settings.accent;
+  /* Segmenti con opacità crescente verso il presente: scia che sfuma. */
+  for(let i=1;i<pts.length;i++){
+    let dLon = pts[i].lon - pts[i-1].lon;
+    if(Math.abs(dLon) > 180) continue; /* salto antimeridiano: non collegare */
+    L.polyline([[pts[i-1].lat,pts[i-1].lon],[pts[i].lat,pts[i].lon]],
+      {renderer:canvasRenderer, color, weight:2.2, opacity:0.12+0.55*(i/pts.length)}).addTo(trailLayer);
+  }
+}
+
+/* --- Foto aereo (pigra, solo scheda aperta) ---
+   planespotters.net: CORS * verificato, ma la sua policy User-Agent
+   rifiuta le richieste server/proxy (403 verificato 2026-12-29 con UA
+   generico e browser via curl; il browser non può impostare UA).
+   Quindi tentativo leggero con timeout e cache: se la fonte risponde
+   mostra miniatura piccola con credito, altrimenti la scheda resta
+   com'è, senza placeholder pesanti né attese. */
+const photoCache = new Map();
+async function loadFlightPhoto(reg, token){
+  const el = $("#flightPhoto"); if(!el || !reg) return;
+  const key = String(reg).trim().toUpperCase();
+  if(!/^[A-Z0-9-]{3,10}$/.test(key)) return;
+  let photo = photoCache.get(key);
+  if(photo === undefined){
+    try{
+      const data = await fetchJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(key)}`, 6000);
+      const p = data.photos?.[0];
+      photo = p ? {src:p.thumbnail_large?.src || p.thumbnail?.src, link:p.link, by:p.photographer} : null;
+    }catch(e){ photo = null; }
+    photoCache.set(key, photo);
+  }
+  if(token !== detailToken || !photo?.src) return;
+  el.innerHTML = `<figure class="flight-photo"><img loading="lazy" alt="Foto di ${esc(key)}" src="${esc(photo.src)}">
+    <figcaption>Foto: ${esc(photo.by||"planespotters.net")} · <a href="${esc(photo.link||"https://www.planespotters.net")}" target="_blank" rel="noopener">planespotters.net</a></figcaption></figure>`;
+}
+
+/* --- Satelliti: elementi orbitali CelesTrak + propagazione locale ---
+   Fonti verificate dal vivo 2026-12-29 (Origin GitHub Pages, CORS *,
+   senza chiave): CelesTrak GP JSON gruppi stations (7 KB), weather
+   (30 KB), gps-ops (13 KB), science (18 KB) — geo scartato (222 KB,
+   troppo pesante per telefono). wheretheiss.at 200 CORS * per la
+   posizione live ISS (fallback/verifica). open-notify: solo http,
+   niente CORS, timeout — scartato. Propagazione kepleriana locale
+   (due corpi): posizione precisa a pochi km per orbite LEO/MEO con
+   elementi freschi; aggiornamento ogni secondo, interpolato dal
+   calcolo stesso. Elementi in cache localStorage 6 h. */
+function drawSatShape(ctx, cat, s, color){
+  const u = s/2;
+  ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
+  const panel = (x0,x1) => { ctx.beginPath(); ctx.rect(u*x0,-u*.62,u*(x1-x0),u*1.24); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(2,8,18,.55)"; ctx.lineWidth = .8;
+    for(let i=1;i<3;i++){ const x=u*(x0+(x1-x0)*i/3); ctx.beginPath(); ctx.moveTo(x,-u*.62); ctx.lineTo(x,u*.62); ctx.stroke(); }
+    ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1; };
+  if(cat === "stazioni"){ /* stazione: traliccio lungo, pannelli alle estremità */
+    panel(-1.05,-.55); panel(.55,1.05);
+    ctx.fillRect(-u*.55,-u*.09,u*1.1,u*.18); ctx.strokeRect(-u*.55,-u*.09,u*1.1,u*.18);
+    ctx.beginPath(); ctx.ellipse(0,0,u*.3,u*.2,0,0,7); ctx.fillStyle="#fff"; ctx.fill(); ctx.stroke();
+  } else if(cat === "meteo"){ /* meteo: corpo con parabole */
+    panel(-1,-.4); panel(.4,1);
+    ctx.beginPath(); ctx.ellipse(0,0,u*.36,u*.5,0,0,7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,u*.62,u*.22,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,-u*.62,u*.22,1.15*Math.PI,1.85*Math.PI); ctx.stroke();
+  } else if(cat === "navigazione"){ /* GPS: corpo compatto, pannelli larghi, segnale */
+    panel(-1.05,-.38); panel(.38,1.05);
+    ctx.beginPath(); ctx.rect(-u*.36,-u*.42,u*.72,u*.84); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(0,u*.75,u*.3,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,u*.75,u*.52,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
+  } else { /* osservazione/scienza: telescopio/sensore */
+    panel(-1,-.42); panel(.42,1);
+    ctx.beginPath(); ctx.moveTo(-u*.3,-u*.75); ctx.lineTo(u*.3,-u*.75); ctx.lineTo(u*.18,u*.55);
+    ctx.lineTo(-u*.18,u*.55); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0,-u*.75,u*.3,u*.12,0,0,7); ctx.fillStyle="#fff"; ctx.fill(); ctx.stroke();
+  }
+}
+const SAT_GROUPS = [
+  {group:"stations", cat:"stazioni"},
+  {group:"weather", cat:"meteo"},
+  {group:"gps-ops", cat:"navigazione"},
+  {group:"science", cat:"osservazione"}
+];
+let satTimer = null, satLoaded = false, satLoading = null, issLive = null, issLiveAt = 0;
+const MU = 398600.4418, RE = 6378.137; /* km^3/s^2, raggio terrestre km */
+function gmst(date){
+  const jd = date.getTime()/86400000 + 2440587.5;
+  const T = (jd - 2451545.0)/36525;
+  let g = 280.46061837 + 360.98564736629*(jd-2451545) + 0.000387933*T*T;
+  return ((g % 360) + 360) % 360 * D2R;
+}
+function propagateSat(el, date){
+  /* Keplero a due corpi dagli elementi medi GP: n, a, E, anomalia vera,
+     posizione ECI -> lat/lon con GMST, quota e velocità vis-viva. */
+  const n = el.MEAN_MOTION * 2*Math.PI / 86400;         /* rad/s */
+  const a = Math.cbrt(MU/(n*n));                        /* semiasse km */
+  const e = el.ECCENTRICITY || 0;
+  const epoch = Date.parse(el.EPOCH);
+  const M = (el.MEAN_ANOMALY*D2R + n*(date.getTime()-epoch)/1000) % (2*Math.PI);
+  let E = M;
+  for(let i=0;i<6;i++) E = E - (E - e*Math.sin(E) - M)/(1 - e*Math.cos(E));
+  const nu = Math.atan2(Math.sqrt(1-e*e)*Math.sin(E), Math.cos(E)-e);
+  const r = a*(1 - e*Math.cos(E));
+  const u = el.ARG_OF_PERICENTER*D2R + nu;
+  const O = el.RA_OF_ASC_NODE*D2R, inc = el.INCLINATION*D2R;
+  const x = r*(Math.cos(O)*Math.cos(u) - Math.sin(O)*Math.sin(u)*Math.cos(inc));
+  const y = r*(Math.sin(O)*Math.cos(u) + Math.cos(O)*Math.sin(u)*Math.cos(inc));
+  const z = r*(Math.sin(u)*Math.sin(inc));
+  const lonEci = Math.atan2(y, x);
+  let lon = (lonEci - gmst(date))/D2R;
+  lon = ((lon + 540) % 360) - 180;
+  const lat = Math.asin(z/r)/D2R;
+  const vel = Math.sqrt(MU*(2/r - 1/a));                /* km/s */
+  return {lat, lon, altKm:r-RE, velKmh:vel*3600, periodMin:1440/el.MEAN_MOTION};
+}
+function satHeading(el, date){
+  const p1 = propagateSat(el, date), p2 = propagateSat(el, new Date(date.getTime()+30000));
+  return bearingDeg(p1.lat, p1.lon, p2.lat, p2.lon);
+}
+async function loadSatellites(){
+  if(satLoaded) return true;
+  if(satLoading) return satLoading;
+  satLoading = (async ()=>{
+    let groups = null;
+    try{
+      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements")||"null");
+      if(cached && Date.now()-cached.t < 6*3600*1000) groups = cached.groups;
+    }catch(e){}
+    if(!groups){
+      groups = {};
+      const results = await Promise.allSettled(SAT_GROUPS.map(async g=>{
+        const data = await fetchJson(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g.group}&FORMAT=json`, 20000);
+        if(Array.isArray(data) && data.length) groups[g.group] = data;
+      }));
+      if(!Object.keys(groups).length) groups = null;
+      else try{ localStorage.setItem("waradar-sat-elements", JSON.stringify({t:Date.now(), groups})); }catch(e){}
+    }
+    satellites.clear();
+    if(groups){
+      for(const g of SAT_GROUPS) for(const el of groups[g.group]||[]){
+        if(!el.NORAD_CAT_ID || !el.MEAN_MOTION) continue;
+        satellites.set(String(el.NORAD_CAT_ID), {norad:el.NORAD_CAT_ID, name:(el.OBJECT_NAME||"Satellite").trim(),
+          category:g.cat, el, lat:0, lon:0, heading:0, seenAt:Date.now(), _h:stableHash(String(el.NORAD_CAT_ID))});
+      }
+    }
+    satLoaded = satellites.size > 0;
+    return satLoaded;
+  })();
+  try{ return await satLoading; } finally{ satLoading = null; }
+}
+async function refreshIssLive(){
+  if(Date.now()-issLiveAt < 25000) return;
+  issLiveAt = Date.now();
+  try{
+    const d = await fetchJson("https://api.wheretheiss.at/v1/satellites/25544", 8000);
+    if(Number.isFinite(d.latitude)) issLive = {lat:d.latitude, lon:d.longitude, altKm:d.altitude, velKmh:d.velocity};
+  }catch(e){ /* fallback: propagazione locale resta la fonte */ }
+}
+function updateSatPositions(){
+  const now = new Date();
+  for(const sat of satellites.values()){
+    const p = propagateSat(sat.el, now);
+    sat.lat = p.lat; sat.lon = p.lon; sat.altKm = p.altKm; sat.velKmh = p.velKmh;
+    sat.periodMin = p.periodMin; sat.heading = satHeading(sat.el, now); sat.seenAt = Date.now();
+  }
+  /* ISS: posizione live wheretheiss.at quando disponibile (verifica
+     incrociata); se CelesTrak fosse caduto, ISS da sola resta visibile. */
+  const iss = satellites.get("25544");
+  if(iss && issLive){ iss.lat = issLive.lat; iss.lon = issLive.lon; iss.altKm = issLive.altKm; iss.velKmh = issLive.velKmh; }
+  else if(!iss && issLive){
+    satellites.set("25544", {norad:25544, name:"ISS (ZARYA)", category:"stazioni", el:null,
+      lat:issLive.lat, lon:issLive.lon, altKm:issLive.altKm, velKmh:issLive.velKmh, periodMin:92.9, heading:51.6, seenAt:Date.now(), _h:stableHash("25544")});
+  }
+}
+async function refreshSatellites(){
+  setStatus("Caricamento satelliti…");
+  const ok = await loadSatellites();
+  refreshIssLive();
+  updateSatPositions();
+  renderMarkers(true);
+  const n = countInArea();
+  setStatus(satellites.size
+    ? `Aggiornato ${new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"})} · in quest'area ${n} satelliti`
+    : "Satelliti non disponibili al momento: fonti orbitali non raggiungibili");
+  if(!ok && !satellites.size) scheduleRefresh(15000);
+  armRefreshTimer();
+}
+function startSatellites(){
+  refreshIssLive();
+  clearInterval(satTimer);
+  satTimer = setInterval(()=>{ /* moto fluido: ricalcolo ogni secondo */
+    if(mode!=="satelliti" || paused || document.hidden) return;
+    updateSatPositions(); renderMarkers();
+    if(selected?.kind==="sat") syncSatDetail();
+  }, 1000);
+}
+function stopSatellites(){ clearInterval(satTimer); satTimer = null; }
+function drawSatOrbit(sat){
+  routeLayer.clearLayers();
+  if(!sat.el) return;
+  const periodMs = sat.periodMin*60*1000, pts = [], now = Date.now();
+  let prevLon = null, seg = [];
+  const flush = ()=>{ if(seg.length>1) L.polyline(seg,{renderer:canvasRenderer,color:satCats[sat.category].color,weight:2,opacity:.75,dashArray:"5 6"}).addTo(routeLayer); seg=[]; };
+  for(let i=0;i<=96;i++){
+    const p = propagateSat(sat.el, new Date(now + periodMs*i/96));
+    if(prevLon!==null && Math.abs(p.lon-prevLon) > 180) flush();
+    seg.push([p.lat, p.lon]); prevLon = p.lon;
+  }
+  flush();
+  /* Impronta di visibilità al suolo (orizzonte geometrico). */
+  const h = Math.max(sat.altKm||400, 1);
+  const footprintKm = Math.acos(RE/(RE+h))*RE;
+  L.circle([sat.lat, sat.lon], {renderer:canvasRenderer, radius:footprintKm*1000,
+    color:satCats[sat.category].color, weight:1, opacity:.5, fillOpacity:.05}).addTo(routeLayer);
+}
+function showSat(sat){
+  detailToken++;
+  selected = {kind:"sat", id:String(sat.norad)}; selectedRoute = null; selectedShipRoute = null; detailOpenSince = Date.now();
+  trailLayer.clearLayers();
+  $("#detailBody").innerHTML = `<h2>${icon("satellite","ic-detail sat")}${esc(sat.name)}</h2>
+    <p>${esc(satCats[sat.category].label)} · NORAD ${esc(sat.norad)}</p>
+    <p id="satLive"></p>
+    ${distanceText(sat.lat, sat.lon)}
+    <p><small>Orbita tratteggiata: giro completo stimato dagli elementi orbitali CelesTrak propagati nel browser. Cerchio: zona da cui è sopra l'orizzonte.</small></p>
+    ${detailActionsHtml("sat", String(sat.norad), sat.name)}`;
+  $("#detail").hidden = false;
+  bindDetailActions("sat", String(sat.norad), sat.name);
+  syncSatDetail(true);
+}
+let satOrbitAt = 0;
+function syncSatDetail(force=false){
+  const sat = satellites.get(selected?.id); if(!sat) return;
+  const el = $("#satLive"); if(!el) return;
+  el.innerHTML = `Quota: <strong>${Math.round(sat.altKm||0).toLocaleString("it-IT")} km</strong>
+    · Velocità: <strong>${Math.round(sat.velKmh||0).toLocaleString("it-IT")} km/h</strong><br>
+    Giro orbitale: <strong>${sat.periodMin ? Math.round(sat.periodMin)+" min" : "—"}</strong>
+    ${sat.el ? ` · Inclinazione: <strong>${Number(sat.el.INCLINATION).toFixed(1).replace(".",",")}°</strong>` : ""}`;
+  if(force || Date.now()-satOrbitAt > 30000){ satOrbitAt = Date.now(); drawSatOrbit(sat); }
+}
+
+/* --- Condividi vista/mezzo: link con parametri + QR pigro ---
+   Il link riapre stessa modalità, centro, zoom e mezzo selezionato.
+   Libreria QR (20 KB) caricata SOLO premendo Condividi: zero peso
+   all'avvio. Web Share API se disponibile, copia link sempre. */
+function buildShareUrl(sel=null){
+  const c = map.getCenter();
+  const p = new URLSearchParams({m:mode, lat:c.lat.toFixed(4), lon:c.lng.toFixed(4), z:String(map.getZoom())});
+  if(sel) p.set("sel", sel.kind+":"+sel.id);
+  else if(selected) p.set("sel", selected.kind+":"+selected.id);
+  return location.origin + location.pathname + "?" + p.toString();
+}
+function parseShareParams(search){
+  const p = new URLSearchParams(search);
+  const m = p.get("m"), lat = parseFloat(p.get("lat")), lon = parseFloat(p.get("lon")), z = parseInt(p.get("z"),10);
+  const selRaw = p.get("sel") || "";
+  const sel = /^(flight|ship|sat):(.+)$/.exec(selRaw);
+  return {
+    mode: ["voli","navi","satelliti"].includes(m) ? m : null,
+    lat: Number.isFinite(lat) ? clamp(lat,-85,85) : null,
+    lon: Number.isFinite(lon) ? clamp(lon,-180,180) : null,
+    zoom: Number.isFinite(z) ? clamp(z,2,16) : null,
+    sel: sel ? {kind:sel[1], id:sel[2]} : null
+  };
+}
+let pendingSelection = null, pendingTries = 0;
+function tryOpenPending(){
+  if(!pendingSelection) return;
+  const {kind, id} = pendingSelection;
+  const item = kind==="flight" ? flights.get(id.toLowerCase())
+             : kind==="ship" ? ships.get(String(id)) : satellites.get(String(id));
+  if(item){
+    pendingSelection = null;
+    if(kind==="flight") showFlight(item); else if(kind==="ship") showShip(item); else showSat(item);
+  } else if(++pendingTries > 8){
+    pendingSelection = null;
+    setStatus("Mezzo condiviso non più visibile in quest'area");
+  }
+}
+let qrLibPromise = null;
+function loadQrLib(){
+  if(window.qrcode) return Promise.resolve(true);
+  if(!qrLibPromise) qrLibPromise = new Promise(resolve=>{
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js";
+    sc.onload = ()=>resolve(true); sc.onerror = ()=>resolve(false);
+    document.head.appendChild(sc);
+  });
+  return qrLibPromise;
+}
+async function openShare(sel=null, what="Questa vista"){
+  const url = buildShareUrl(sel);
+  $("#shareWhat").textContent = what;
+  $("#shareUrl").value = url;
+  $("#shareMsg").textContent = "";
+  $("#sharePanel").classList.remove("closed");
+  $("#shareNative").hidden = !navigator.share;
+  const canvas = $("#shareQr"), ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0,0,220,220);
+  if(await loadQrLib()){
+    try{
+      const qr = window.qrcode(0, "M"); qr.addData(url); qr.make();
+      const n = qr.getModuleCount(), cell = 204/n;
+      ctx.fillStyle = "#0b1526";
+      for(let r=0;r<n;r++) for(let c=0;c<n;c++)
+        if(qr.isDark(r,c)) ctx.fillRect(8+c*cell, 8+r*cell, Math.ceil(cell), Math.ceil(cell));
+      return;
+    }catch(e){}
+  }
+  $("#shareMsg").textContent = "QR non disponibile: copia il link qui sotto.";
+}
+function initShare(){
+  $("#shareViewBtn").onclick = ()=>openShare(null, selected ? "Mezzo selezionato e vista" : "Questa vista");
+  $("#shareClose").onclick = ()=>$("#sharePanel").classList.add("closed");
+  $("#shareCopy").onclick = async ()=>{
+    try{ await navigator.clipboard.writeText($("#shareUrl").value); $("#shareMsg").textContent = "Link copiato."; }
+    catch(e){ $("#shareUrl").select(); document.execCommand?.("copy"); $("#shareMsg").textContent = "Link selezionato: copialo tu."; }
+  };
+  $("#shareNative").onclick = async ()=>{
+    try{ await navigator.share({title:"WARadar", text:"Guarda su WARadar", url:$("#shareUrl").value}); }catch(e){}
+  };
+  document.addEventListener("pointerdown", e=>{
+    const p = $("#sharePanel");
+    if(p.classList.contains("closed") || p.contains(e.target) || e.target.closest("#shareViewBtn,[data-share]")) return;
+    p.classList.add("closed");
+  });
+}
+
+/* --- Playlist preferiti (localStorage, più playlist con nomi liberi) ---
+   Centro dell'esperienza: mezzi salvati nel browser con stato attuale.
+   Avvisi Notification solo a pagina aperta e con permesso: a pagina
+   chiusa servirebbe un server push, che un sito statico non ha. */
+const PLAYLISTS_KEY = "waradar-playlists-v1";
+let playlists = [];
+try{ playlists = JSON.parse(localStorage.getItem(PLAYLISTS_KEY)||"[]"); if(!Array.isArray(playlists)) playlists = []; }catch(e){ playlists = []; }
+if(!playlists.length) playlists = [{id:"pl1", name:"Aerei preferiti", items:[]}, {id:"pl2", name:"Navi da seguire", items:[]}];
+let notifyEnabled = false;
+try{ notifyEnabled = localStorage.getItem("waradar-notify")==="1"; }catch(e){}
+function savePlaylists(){ try{ localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(playlists)); }catch(e){} }
+function itemState(kind, id){
+  if(kind==="flight"){
+    const a = flights.get(String(id).toLowerCase());
+    if(!a) return {known:false, text:"Non visibile ora (fuori area o non trasmette)", state:null};
+    const ground = a.alt_baro === "ground";
+    return {known:true, state:ground?"ground":"air",
+      text:ground ? "A terra" : `In volo · ${Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":""} · ${fmtSpeed(a.gs)}`,
+      seenAt:a.seenAt, item:a};
+  }
+  if(kind==="ship"){
+    const s = ships.get(String(id));
+    if(!s) return {known:false, text:"Non visibile ora (fuori copertura AIS)", state:null};
+    const moving = Number(s.sog) >= 2;
+    return {known:true, state:moving?"moving":"stopped",
+      text:moving ? `In navigazione · ${fmtSpeed(Number(s.sog),1)}${s.destination?" · → "+s.destination:""}` : "Ferma / in porto",
+      seenAt:s.seenAt, item:s};
+  }
+  const sat = satellites.get(String(id));
+  if(!sat) return {known:false, text:"Apri la modalità Satelliti per lo stato", state:null};
+  return {known:true, state:"orbit", text:`In orbita · ${Math.round(sat.altKm||0)} km · ${Math.round(sat.velKmh||0).toLocaleString("it-IT")} km/h`, seenAt:sat.seenAt, item:sat};
+}
+function detailActionsHtml(kind, id, label){
+  const saved = playlists.some(pl=>pl.items.some(it=>it.kind===kind && String(it.id)===String(id)));
+  return `<div class="detail-actions">
+    <button type="button" data-addto class="${saved?"saved":""}">${icon("star","ic-sm")}${saved?"In playlist":"Playlist"}</button>
+    <button type="button" data-share>${icon("share","ic-sm")}Condividi</button></div>`;
+}
+function bindDetailActions(kind, id, label){
+  const add = document.querySelector("[data-addto]"), sh = document.querySelector("[data-share]");
+  if(add) add.onclick = ()=>openAddTo(kind, id, label);
+  if(sh) sh.onclick = ()=>openShare({kind, id}, label);
+}
+function openAddTo(kind, id, label){
+  $("#addToWhat").textContent = label;
+  const list = $("#addToList"); list.innerHTML = "";
+  for(const pl of playlists){
+    const has = pl.items.some(it=>it.kind===kind && String(it.id)===String(id));
+    const b = document.createElement("button"); b.type = "button"; b.className = "addto-row";
+    b.innerHTML = `${icon("list","ic-sm")}<span>${esc(pl.name)}</span>${has?icon("check","ic-sm"):""}`;
+    b.onclick = ()=>{
+      if(has) pl.items = pl.items.filter(it=>!(it.kind===kind && String(it.id)===String(id)));
+      else pl.items.push({kind, id:String(id), label, addedAt:Date.now(), lastState:null});
+      savePlaylists(); openAddTo(kind, id, label); renderPlaylists();
+      setStatus(has ? `Rimosso da “${pl.name}”` : `Salvato in “${pl.name}”`);
+    };
+    list.appendChild(b);
+  }
+  $("#addToCreateBtn").onclick = ()=>{
+    const name = $("#addToNewName").value.trim(); if(!name) return;
+    playlists.push({id:"pl"+Date.now(), name, items:[{kind, id:String(id), label, addedAt:Date.now(), lastState:null}]});
+    $("#addToNewName").value = ""; savePlaylists(); openAddTo(kind, id, label); renderPlaylists();
+  };
+  $("#addToPanel").classList.remove("closed");
+}
+function renderPlaylists(){
+  const wrap = $("#plList"); if(!wrap) return;
+  wrap.innerHTML = "";
+  for(const pl of playlists){
+    const card = document.createElement("div"); card.className = "pl-card";
+    const head = document.createElement("div"); head.className = "pl-head";
+    head.innerHTML = `<strong>${esc(pl.name)}</strong><span class="pl-state">${pl.items.length} mezzi</span>`;
+    const ren = document.createElement("button"); ren.className = "icon-btn"; ren.title = "Rinomina playlist";
+    ren.innerHTML = icon("pencil","ic-sm");
+    ren.onclick = ()=>{ const n = prompt("Nome playlist", pl.name); if(n?.trim()){ pl.name = n.trim(); savePlaylists(); renderPlaylists(); } };
+    const del = document.createElement("button"); del.className = "icon-btn"; del.title = "Elimina playlist";
+    del.innerHTML = icon("trash","ic-sm");
+    del.onclick = ()=>{ if(confirm(`Eliminare la playlist “${pl.name}”?`)){ playlists = playlists.filter(x=>x!==pl); savePlaylists(); renderPlaylists(); } };
+    head.append(ren, del); card.appendChild(head);
+    if(!pl.items.length){
+      const e = document.createElement("p"); e.className = "pl-empty";
+      e.textContent = "Vuota: tocca un mezzo sulla mappa e premi Playlist.";
+      card.appendChild(e);
+    }
+    for(const it of pl.items){
+      const st = itemState(it.kind, it.id);
+      const row = document.createElement("div"); row.className = "pl-item";
+      row.innerHTML = `${icon(it.kind==="flight"?"plane":it.kind==="ship"?"ship":"satellite","ic-sm")}
+        <div class="pl-main"><div class="pl-label">${esc(it.label)}</div>
+        <div class="pl-state">${esc(st.text)}${st.seenAt?" · agg. "+new Date(st.seenAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}):""}</div></div>`;
+      const rm = document.createElement("button"); rm.className = "icon-btn"; rm.title = "Rimuovi dalla playlist";
+      rm.innerHTML = icon("x","ic-sm");
+      rm.onclick = ev=>{ ev.stopPropagation(); pl.items = pl.items.filter(x=>x!==it); savePlaylists(); renderPlaylists(); };
+      row.appendChild(rm);
+      row.onclick = ()=>{
+        const targetMode = it.kind==="flight" ? "voli" : it.kind==="ship" ? "navi" : "satelliti";
+        $("#playlistsPanel").classList.add("closed");
+        if(mode !== targetMode) setMode(targetMode);
+        if(st.item){ map.setView([st.item.lat, st.item.lon], Math.max(map.getZoom(), it.kind==="sat"?3:7));
+          it.kind==="flight" ? showFlight(st.item) : it.kind==="ship" ? showShip(st.item) : showSat(st.item);
+        } else { pendingSelection = {kind:it.kind, id:it.id}; pendingTries = 0; setStatus("Cerco il mezzo appena i dati arrivano…"); }
+      };
+      card.appendChild(row);
+    }
+    wrap.appendChild(card);
+  }
+}
+/* Transizioni di stato dei preferiti: a terra->volo (decollato),
+   volo->terra (atterrato), ferma->navigazione (salpata),
+   navigazione->ferma (arrivata/ancorata). Solo pagina aperta. */
+function notifyUser(title, body){
+  setStatus(title+" — "+body);
+  if(notifyEnabled && "Notification" in window && Notification.permission==="granted"){
+    try{ new Notification(title, {body, icon:undefined}); }catch(e){}
+  }
+}
+function checkFavorites(){
+  let changed = false;
+  for(const pl of playlists) for(const it of pl.items){
+    const st = itemState(it.kind, it.id);
+    if(!st.known || !st.state) continue;
+    if(it.lastState && it.lastState !== st.state){
+      const msg = it.kind==="flight"
+        ? (st.state==="air" ? "È decollato" : "È atterrato")
+        : (st.state==="moving" ? "È salpata / ripartita" : "Si è fermata / è arrivata");
+      notifyUser(it.label, msg);
+    }
+    if(it.lastState !== st.state){ it.lastState = st.state; changed = true; }
+  }
+  if(changed) savePlaylists();
+  if(!$("#playlistsPanel").classList.contains("closed")) renderPlaylists();
+}
+function initPlaylists(){
+  $("#plNotify").checked = notifyEnabled;
+  $("#plNotify").onchange = async e=>{
+    notifyEnabled = e.target.checked;
+    try{ localStorage.setItem("waradar-notify", notifyEnabled?"1":"0"); }catch(err){}
+    if(notifyEnabled && "Notification" in window && Notification.permission==="default")
+      await Notification.requestPermission();
+    if(notifyEnabled && (!("Notification" in window) || Notification.permission!=="granted"))
+      setStatus("Avvisi in pagina attivi; notifiche browser non autorizzate");
+  };
+  $("#playlistsBtn").onclick = ()=>{ renderPlaylists(); $("#playlistsPanel").classList.remove("closed"); };
+  $("#playlistsClose").onclick = ()=>$("#playlistsPanel").classList.add("closed");
+  $("#addToClose").onclick = ()=>$("#addToPanel").classList.add("closed");
+  $("#plCreateBtn").onclick = ()=>{
+    const name = $("#plNewName").value.trim(); if(!name) return;
+    playlists.push({id:"pl"+Date.now(), name, items:[]});
+    $("#plNewName").value = ""; savePlaylists(); renderPlaylists();
+  };
+  document.addEventListener("pointerdown", e=>{
+    for(const [panelId, btnSel] of [["#playlistsPanel","#playlistsBtn"],["#addToPanel","[data-addto]"]]){
+      const p = $(panelId);
+      if(p.classList.contains("closed") || p.contains(e.target) || e.target.closest(btnSel)) continue;
+      p.classList.add("closed");
+    }
+  });
+  savePlaylists();
+}
+
+/* ---------- Avvio (link condiviso ha precedenza sulle preferenze) ---------- */
 initSettings();
+initShare();
+initPlaylists();
+const shared = parseShareParams(location.search);
+if(shared.mode) mode = shared.mode;
 setMode(mode, false);
+if(shared.lat!==null && shared.lon!==null) map.setView([shared.lat, shared.lon], shared.zoom ?? map.getZoom());
+if(shared.sel){ pendingSelection = shared.sel; pendingTries = 0; }
 if(settings.defaultWeather.length) applyDefaultWeather();
 refresh();
 console.info("WARadar build",BUILD);
