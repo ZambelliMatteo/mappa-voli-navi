@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229u";
+const BUILD = "20261229v";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1368,16 +1368,33 @@ function routeCurve(o,d,a,shift=0){
   return {onRoute,crossKm,totalKm,t,oLon,dLon,aLon,flown,remaining};
 }
 
-/* ---------- Plausibilità rotta dedotta dal callsign ----------
-   Origine/destinazione NON arrivano dall'aereo: adsbdb le deduce dal
-   callsign, e i callsign (specie Ryanair) vengono riutilizzati e i voli
-   riprogrammati, quindi la banca dati può dare una rotta vecchia o di
-   un altro volo. Caso 2026-12-29: RYR64DF in volo su Roma (4351 m,
-   652 km/h, prua 12°) con scheda BOD->FAO (Bordeaux->Faro): posizione
-   ADS-B reale, rotta dedotta implausibile (~1000 km dalla diretta).
-   Seconda fonte gratuita valutata: hexdb.io (api.hexdb.io) non
-   risponde (connessione chiusa senza dati, verificato 2026-12-29),
-   quindi controllo di plausibilità locale su posizione/prua reali. */
+/* ---------- Rotta dedotta dal callsign: più fonti + plausibilità ----------
+   Origine/destinazione NON arrivano dall'aereo (ADS-B trasmette solo
+   posizione/prua/velocità): ogni fonte gratuita le deduce dal callsign
+   e dagli orari, e i callsign (specie Ryanair e altre low-cost) vengono
+   riutilizzati e i voli riprogrammati, quindi una banca dati può dare
+   una rotta vecchia o di un altro volo. Caso 2026-12-29: RYR64DF in
+   volo su Roma con adsbdb che diceva BOD->FAO (~1000 km dalla diretta),
+   mentre hexdb.io e lo standing-data di adsb.lol davano CIA->BUD,
+   coerente con la posizione. Verifiche dal vivo 2026-12-29 sera con
+   Origin GitHub Pages:
+   - vrs-standing-data.adsb.lol/routes/{prime2}/{callsign}.json: 200,
+     CORS *, coordinate aeroporti incluse;
+   - hexdb.io/api/v2/routes/{callsign}: 200 con coordinate ma NESSUN
+     header CORS -> raggiunto via corsproxy.link/site (CORS *), le
+     stesse rotte proxy già usate per i voli;
+   - api.adsbdb.com/v0/callsign/{callsign}: 200, CORS *;
+   - api.adsb.lol/api/0/routeset (POST callsign+lat/lng, flag
+     "plausible"): preflight senza CORS e POST 201 con corpo vuoto
+     anche per BAW117/ANZ4 -> inutilizzabile da sito statico;
+   - adsb.fi: nessuna rotta, solo posizioni; OpenSky historical
+     flights: 403 senza credenziali.
+   Strategia: le tre fonti utili in parallelo, ogni candidata viene
+   punteggiata contro posizione/prua reali + consenso tra fonti, e si
+   mostra solo la migliore se plausibile. Se nessuna torna, la rotta
+   non si dice (regola Matteo): meglio "non disponibile" che sbagliata.
+   Limite residuo onesto: nessuna fonte gratuita trasmette la rotta
+   dall'aereo, quindi alcuni casi resteranno non disponibili. */
 function bearingDeg(lat1,lon1,lat2,lon2){
   const f1=lat1*D2R, f2=lat2*D2R, dl=(lon2-lon1)*D2R;
   const y=Math.sin(dl)*Math.cos(f2);
@@ -1454,18 +1471,101 @@ function drawFlightRoute(o,d,a){
    dedotte dal callsign). Incerta o implausibile: si dice solo che la
    rotta non è corretta/non disponibile, senza codici aeroporti, nomi
    città, curva né dettaglio espandibile (richiesta Matteo 2026-12-29). */
-function renderRouteInfo(route,o,d,plaus){
+function renderRouteInfo(meta,o,d,plaus){
   const el=$("#routeInfo"); if(!el) return;
   if(plaus.level!=="ok"){
     const why=plaus.reasons.length?` (${esc(plaus.reasons.join("; "))})`:"";
     el.innerHTML=`<span class="route route-uncertain">${icon("alert","ic-sm")}Rotta non corretta / non disponibile</span>
-      <br><small>La rotta dedotta dal codice volo non torna con la posizione reale${why}, quindi non la mostro.</small>`;
+      <br><small>Le rotte dedotte dal codice volo non tornano con la posizione reale${why}, quindi non le mostro.</small>`;
     return;
   }
   const codes=`${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}`;
-  const places=`${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}`;
-  const sourceNote=`<br><small>Origine/destinazione dedotte dal callsign (fonte rotta: adsbdb), non trasmesse dall'aereo: possono non essere aggiornate.</small>`;
+  const places=[meta?.airlineName, `${o?.municipality||o?.name||""} → ${d?.municipality||d?.name||""}`]
+    .filter(Boolean).map(esc).join(" · ");
+  const agree=meta?.agree||1, checked=meta?.checked||1;
+  const confirm=agree>=2 ? `confermata da ${agree} fonti su ${checked} consultate`
+                          : `fonte: ${esc((meta?.sources||[]).join(", ")||"banca dati callsign")}`;
+  const sourceNote=`<br><small>Origine/destinazione dedotte dal callsign (${confirm}), non trasmesse dall'aereo: possono non essere aggiornate.</small>`;
   el.innerHTML=`<span class="route">${codes}</span><br>${places}${sourceNote}`;
+}
+
+/* ---------- Fonti rotta multi-fonte ---------- */
+const routeCache=new Map(); /* callsign -> {t,candidates} TTL breve */
+const ROUTE_CACHE_MS=10*60*1000;
+const normAirport=(x)=>x&&Number.isFinite(x.latitude??x.lat)&&Number.isFinite(x.longitude??x.lon)?{
+  iata_code:x.iata_code||x.iata||"", icao_code:x.icao_code||x.icao||"",
+  latitude:x.latitude??x.lat, longitude:x.longitude??x.lon,
+  municipality:x.municipality||x.location||"", name:x.name||""}:null;
+function legsFromAirports(source,airports,airlineName){
+  const list=(airports||[]).map(normAirport).filter(Boolean), out=[];
+  for(let i=0;i+1<list.length;i++)
+    if(list[i].icao_code!==list[i+1].icao_code)
+      out.push({source,o:list[i],d:list[i+1],airlineName:airlineName||""});
+  return out;
+}
+async function routeFromStandingData(name){
+  const data=await fetchJson(`https://vrs-standing-data.adsb.lol/routes/${name.slice(0,2)}/${encodeURIComponent(name)}.json`,7000);
+  return legsFromAirports("adsb.lol",data._airports,"");
+}
+async function routeFromHexdb(name){
+  const target=`https://hexdb.io/api/v2/routes/${encodeURIComponent(name)}`;
+  let lastErr;
+  for(const proxy of ["https://corsproxy.link/?url=","https://corsproxy.site/?url="]){
+    try{
+      const data=await fetchJson(proxy+encodeURIComponent(target),7000);
+      return legsFromAirports("hexdb.io",data.airports||[data.origin,data.destination],"");
+    }catch(e){ lastErr=e; if(e.status===404) return []; }
+  }
+  throw lastErr;
+}
+async function routeFromAdsbdb(name){
+  const data=await fetchJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(name)}`,7000);
+  const route=data.response?.flightroute;
+  if(!route) return [];
+  return legsFromAirports("adsbdb",[route.origin,route.destination],route.airline?.name||"");
+}
+async function fetchRouteCandidates(name){
+  const hit=routeCache.get(name);
+  if(hit && Date.now()-hit.t<ROUTE_CACHE_MS) return hit.candidates;
+  const settled=await Promise.allSettled([
+    routeFromStandingData(name), routeFromHexdb(name), routeFromAdsbdb(name)]);
+  const candidates=settled.flatMap(r=>r.status==="fulfilled"?r.value:[]);
+  const checked=settled.filter(r=>r.status==="fulfilled").length;
+  for(const c of candidates) c.checked=checked;
+  routeCache.set(name,{t:Date.now(),candidates});
+  if(routeCache.size>80) routeCache.delete(routeCache.keys().next().value);
+  return candidates;
+}
+/* Punteggio candidata contro posizione/prua reali + consenso fonti.
+   Vince la rotta più coerente; mostrata solo se plausibile ("ok"). */
+function chooseRoute(candidates,a){
+  if(!candidates.length) return null;
+  const pairKey=c=>`${c.o.icao_code||c.o.iata_code}-${c.d.icao_code||c.d.iata_code}`;
+  const groups=new Map();
+  for(const c of candidates){
+    const k=pairKey(c);
+    if(!groups.has(k)) groups.set(k,[]);
+    groups.get(k).push(c);
+  }
+  let best=null;
+  for(const group of groups.values()){
+    const c=group[0], plaus=routePlausibility(c.o,c.d,a);
+    let score=(plaus.level==="ok"?1000:plaus.level==="incerta"?0:-1000)
+      + (group.length-1)*250
+      - Math.min(plaus.crossKm,600)
+      - Math.abs(clamp(plaus.t,0,1)-plaus.t)*400;
+    if(Number.isFinite(a.track) && a.alt_baro!=="ground" && plaus.distD>120){
+      const toDest=bearingDeg(a.lat,a.lon,c.d.latitude,c.d.longitude);
+      score-=angDiff(a.track,toDest)*1.5;
+    }
+    if(plaus.ground && Math.min(plaus.distO,plaus.distD)<=40) score+=150;
+    const airlineName=group.map(x=>x.airlineName).find(Boolean)||"";
+    const cand={o:c.o,d:c.d,plaus,score,
+      meta:{airlineName,agree:group.length,checked:c.checked||candidates.length,
+            sources:[...new Set(group.map(x=>x.source))]}};
+    if(!best || cand.score>best.score) best=cand;
+  }
+  return best;
 }
 /* A ogni ridisegno mezzi: se l'aereo selezionato si è mosso (nuovo dato
    ADS-B), la rotta si ridisegna subito con la stessa posizione dell'icona. */
@@ -1474,11 +1574,15 @@ function syncSelectedRoute(){
   const a=flights.get(selectedRoute.hex);
   if(!a || (a.lat===selectedRoute.lat && a.lon===selectedRoute.lon)) return;
   selectedRoute.lat=a.lat; selectedRoute.lon=a.lon;
+  /* Rivaluta le candidate con la nuova posizione: se un'altra fonte
+     diventa la più coerente (o nessuna torna più), aggiorna scheda. */
+  const best=selectedRoute.candidates?chooseRoute(selectedRoute.candidates,a):null;
+  if(best){ selectedRoute.o=best.o; selectedRoute.d=best.d; selectedRoute.meta=best.meta; }
   const plaus=drawFlightRoute(selectedRoute.o, selectedRoute.d, a);
-  /* Aggiorna la scheda solo se cambia il livello di plausibilità. */
-  if(plaus.level!==selectedRoute.level){
-    selectedRoute.level=plaus.level;
-    renderRouteInfo(selectedRoute.route, selectedRoute.o, selectedRoute.d, plaus);
+  const key=`${plaus.level}|${selectedRoute.o.icao_code}-${selectedRoute.d.icao_code}|${selectedRoute.meta?.agree}`;
+  if(key!==selectedRoute.renderKey){
+    selectedRoute.level=plaus.level; selectedRoute.renderKey=key;
+    renderRouteInfo(selectedRoute.meta, selectedRoute.o, selectedRoute.d, plaus);
   }
 }
 async function showFlight(a){
@@ -1497,24 +1601,24 @@ async function showFlight(a){
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
     ${distanceText(a.lat,a.lon)}<p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>`;
   $("#detail").hidden=false;
-  if(!name){ $("#routeInfo").textContent="Rotta non disponibile nella banca dati."; return; }
+  if(!/^[A-Z]{3}[0-9]/.test(name)){
+    $("#routeInfo").textContent="Rotta non disponibile: codice volo non di linea.";
+    return;
+  }
   try{
-    const data=await fetchJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(name)}`,9000,null,600000);
+    const candidates=await fetchRouteCandidates(name);
     if(token!==detailToken || selected?.id!==a.hex) return; /* selezione superata */
-    const route=data.response?.flightroute;
-    if(!route){ $("#routeInfo").textContent="Rotta non disponibile nella banca dati."; return; }
-    const o=route.origin,d=route.destination;
-    if(Number.isFinite(o?.latitude)&&Number.isFinite(d?.latitude)){
-      /* Posizione più recente disponibile, non quella del tocco. */
-      const latest=flights.get(String(a.hex).toLowerCase())||a;
-      const plaus=drawFlightRoute(o,d,latest);
-      selectedRoute={hex:String(a.hex).toLowerCase(),o,d,route,level:plaus.level,lat:latest.lat,lon:latest.lon};
-      renderRouteInfo(route,o,d,plaus);
-    }else{
-      $("#routeInfo").innerHTML=`<span class="route">${esc(o?.iata_code||o?.icao_code||"?")} → ${esc(d?.iata_code||d?.icao_code||"?")}</span><br>
-        ${esc(route.airline?.name||"")} · ${esc(o?.municipality||o?.name||"")} → ${esc(d?.municipality||d?.name||"")}
-        <br><small>Origine/destinazione dedotte dal callsign (fonte rotta: adsbdb), non trasmesse dall'aereo: possono non essere aggiornate.</small>`;
+    if(!candidates.length){
+      $("#routeInfo").textContent="Rotta non disponibile nelle banche dati consultate.";
+      return;
     }
+    /* Posizione più recente disponibile, non quella del tocco. */
+    const latest=flights.get(String(a.hex).toLowerCase())||a;
+    const best=chooseRoute(candidates,latest);
+    const plaus=drawFlightRoute(best.o,best.d,latest);
+    selectedRoute={hex:String(a.hex).toLowerCase(),o:best.o,d:best.d,meta:best.meta,
+      candidates,level:plaus.level,lat:latest.lat,lon:latest.lon};
+    renderRouteInfo(best.meta,best.o,best.d,plaus);
   }catch(e){
     if(token===detailToken && selected?.id===a.hex)
       $("#routeInfo").textContent="Rotta non disponibile al momento.";
