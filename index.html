@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07111f">
+  <title>Mappa voli e navi in tempo reale</title>
+  <meta name="description" content="Mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css?v=20261229a">
+</head>
+<body>
+  <main id="app">
+    <div id="map" aria-label="Mappa mondiale di voli e navi"></div>
+
+    <header class="topbar glass">
+      <div class="brand">
+        <span class="live-dot" aria-hidden="true"></span>
+        <div>
+          <strong><span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
+          <small id="status">Caricamento dati reali…</small>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="locateBtn" class="icon-btn" type="button" title="Centra sulla mia posizione" aria-label="Centra sulla mia posizione">◎</button>
+        <button id="pauseBtn" class="icon-btn" type="button" title="Pausa aggiornamenti" aria-label="Pausa aggiornamenti">Ⅱ</button>
+        <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false">Filtri <span id="hiddenCount"></span></button>
+      </div>
+    </header>
+
+    <section id="panel" class="panel glass" aria-label="Ricerca e filtri">
+      <div class="search-row">
+        <input id="search" type="search" inputmode="search" autocomplete="off" placeholder="Cerca AZ610, MSC, MMSI…">
+        <button id="searchBtn" type="button">Cerca</button>
+      </div>
+      <nav class="regions" aria-label="Regioni">
+        <button data-region="world" class="active" type="button">Mondo</button>
+        <button data-region="europe" type="button">Europa</button>
+        <button data-region="americas" type="button">Americhe</button>
+        <button data-region="africa" type="button">Africa</button>
+        <button data-region="asia" type="button">Asia</button>
+        <button data-region="oceania" type="button">Oceania</button>
+      </nav>
+      <div class="filter-group">
+        <span class="group-icon plane">✈</span>
+        <div id="flightFilters" class="chips"></div>
+      </div>
+      <div class="filter-group">
+        <span class="group-icon ship">▲</span>
+        <div id="shipFilters" class="chips"></div>
+      </div>
+      <p class="limits">
+        Versione statica GitHub Pages: i dati arrivano direttamente nel browser.
+        I voli usano airplanes.live (adsb.lol/adsb.fi non inviano header CORS, quindi il browser li blocca);
+        le navi AIS gratuite sono soprattutto costiere e nei porti, non in pieno oceano.
+      </p>
+      <p class="build">Build 20261229a · aggiornamento ogni 15 s · zoom e posizione restano dove li lasci</p>
+    </section>
+
+    <section id="detail" class="detail glass" hidden>
+      <button id="detailClose" class="detail-close" type="button" aria-label="Chiudi dettaglio">×</button>
+      <div id="detailBody"></div>
+    </section>
+
+    <footer class="weatherbar glass" aria-label="Meteo">
+      <strong>Meteo</strong>
+      <button data-weather="wind" type="button" aria-pressed="false">≋ Vento</button>
+      <button data-weather="rain" type="button" aria-pressed="false">☂ Pioggia</button>
+      <button data-weather="temp" type="button" aria-pressed="false">🌡 Temp.</button>
+      <span id="weatherStatus"></span>
+    </footer>
+    <div id="weatherLegend" class="weather-legend glass" hidden></div>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js?v=20261229a"></script>
+</body>
+</html>
