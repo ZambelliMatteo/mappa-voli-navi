@@ -1,9 +1,11 @@
 "use strict";
-const BUILD = "20261229t";
+const BUILD = "20261229u";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+/* Icone SVG lineari dallo sprite in index.html: niente emoji nell'UI. */
+const icon = (name, cls="") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
 
 /* ---------- Mappa leggera: canvas, niente animazioni pesanti ---------- */
 const canvasRenderer = L.canvas({padding:0.4});
@@ -218,6 +220,16 @@ function initSettings(){
   const setOpen=open=>{ panelEl.classList.toggle("closed",!open);
     btn.setAttribute("aria-expanded",String(open)); if(open) setPanel(false); };
   btn.onclick=()=>setOpen(panelEl.classList.contains("closed"));
+  $("#settingsClose").onclick=()=>setOpen(false);
+  /* Chiusura toccando fuori dalla finestra o con Escape. */
+  document.addEventListener("pointerdown",e=>{
+    if(panelEl.classList.contains("closed")) return;
+    if(panelEl.contains(e.target) || btn.contains(e.target)) return;
+    setOpen(false);
+  });
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && !panelEl.classList.contains("closed")) setOpen(false);
+  });
   $("#avatarGalleryBtn").onclick=()=>$("#avatarGallery").click();
   $("#avatarPhotoBtn").onclick=()=>$("#avatarPhoto").click();
   for(const id of ["#avatarGallery","#avatarPhoto"])
@@ -563,7 +575,7 @@ function startCoverageQueue(missing, radius, militaryIds){
       }catch(e){ sourceFailed(route.label, e); }
     }
     if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 5000);
-    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ✈ ${countInArea()} · copertura completa`);
+    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ${countInArea()} aerei · copertura completa`);
   };
   coverageTimer = setTimeout(step, 5000);
 }
@@ -951,8 +963,8 @@ function updateCounts(exactCount, catCounts){
   const key = mode+"|"+exactCount+"|"+Object.values(catCounts).join(",");
   if(key === lastCountsKey) return; /* niente scritture DOM inutili */
   lastCountsKey = key;
-  $(".plane-count").textContent = `✈ ${mode==="voli"?exactCount:0}`;
-  $(".ship-count").textContent = `▲ ${mode==="navi"?exactCount:0}`;
+  $("#planeCountNum").textContent = mode==="voli"?exactCount:0;
+  $("#shipCountNum").textContent = mode==="navi"?exactCount:0;
   $(".plane-count").hidden = mode !== "voli";
   $(".ship-count").hidden = mode !== "navi";
   for(const k of Object.keys(flightCats)){
@@ -1144,9 +1156,9 @@ function gradientCss(stops, alpha=false){
 }
 function renderWeatherLegend(){
   const parts=[];
-  if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>-25°…42°C</span></div>`);
-  if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>0…90 km/h</span></div>`);
-  if(weatherOn.has("rain")) parts.push(`<div class="legend-row"><span>Pioggia</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(125,211,252,.45),rgba(35,121,252,1))"></div><span>debole…forte · bianco=neve</span></div>`);
+  if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>-25°…42°C</span></div>`);
+  if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>0…90 km/h</span></div>`);
+  if(weatherOn.has("rain")) parts.push(`<div class="legend-row"><span>${icon("rain","ic-sm")}Pioggia</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(125,211,252,.45),rgba(35,121,252,1))"></div><span>debole…forte · bianco=neve</span></div>`);
   $("#weatherLegend").innerHTML = parts.join("");
   $("#weatherLegend").hidden = !parts.length;
 }
@@ -1213,12 +1225,13 @@ document.querySelectorAll("[data-region]").forEach(b=>b.onclick=()=>{
   const [center,zoom]=regions[b.dataset.region]; map.setView(center,zoom);
 });
 $("#pauseBtn").onclick=()=>{
-  paused=!paused; $("#pauseBtn").textContent=paused?"▶":"Ⅱ";
+  paused=!paused; $("#pauseBtn").innerHTML=icon(paused?"play":"pause");
   $("#pauseBtn").title=paused?"Riprendi aggiornamenti":"Pausa aggiornamenti";
+  $("#pauseBtn").setAttribute("aria-label",$("#pauseBtn").title);
   setStatus(paused?"Aggiornamenti in pausa":"Aggiornamenti ripresi");
   if(!paused) scheduleRefresh(0); else clearTimeout(refreshTimer);
 };
-/* Pulsante ⟳: aggiornamento manuale immediato di mezzi (area visibile)
+/* Pulsante Aggiorna: aggiornamento manuale immediato di mezzi (area visibile)
    e meteo attivo, con feedback rotazione. Cache breve svuotata, così
    arrivano dati freschi e non quelli di 3 minuti fa; vista e zoom NON
    vengono toccati. Se era in pausa, riprende anche gli aggiornamenti. */
@@ -1230,7 +1243,7 @@ $("#refreshBtn").onclick = async ()=>{
   btn.classList.add("refreshing"); btn.disabled = true; btn.setAttribute("aria-busy","true");
   if(paused){
     paused = false;
-    $("#pauseBtn").textContent = "Ⅱ"; $("#pauseBtn").title = "Pausa aggiornamenti";
+    $("#pauseBtn").innerHTML = icon("pause"); $("#pauseBtn").title = "Pausa aggiornamenti"; $("#pauseBtn").setAttribute("aria-label","Pausa aggiornamenti");
   }
   clearTimeout(refreshTimer); clearTimeout(moveDebounce); clearTimeout(weatherTimer);
   emptyRetries = 0;
@@ -1445,7 +1458,7 @@ function renderRouteInfo(route,o,d,plaus){
   const el=$("#routeInfo"); if(!el) return;
   if(plaus.level!=="ok"){
     const why=plaus.reasons.length?` (${esc(plaus.reasons.join("; "))})`:"";
-    el.innerHTML=`<span class="route route-uncertain">⚠ Rotta non corretta / non disponibile</span>
+    el.innerHTML=`<span class="route route-uncertain">${icon("alert","ic-sm")}Rotta non corretta / non disponibile</span>
       <br><small>La rotta dedotta dal codice volo non torna con la posizione reale${why}, quindi non la mostro.</small>`;
     return;
   }
@@ -1477,7 +1490,7 @@ async function showFlight(a){
   routeLayer.clearLayers();
   const name=(a.flight||a.r||a.hex||"Volo").trim();
   const body=$("#detailBody");
-  body.innerHTML=`<h2>✈ ${esc(name)}</h2>
+  body.innerHTML=`<h2>${icon("plane","ic-detail plane")}${esc(name)}</h2>
     <p>${esc(flightCats[a.category].label)} · ${esc(a.t||"tipo non noto")} · ${esc(a.r||"registrazione non nota")}</p>
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
     · Velocità: <strong>${fmtSpeed(a.gs)}</strong>
@@ -1511,7 +1524,7 @@ function showShip(s){
   detailToken++;
   selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; detailOpenSince=Date.now();
   routeLayer.clearLayers();
-  $("#detailBody").innerHTML=`<h2>▲ ${esc(s.name||("MMSI "+s.mmsi))}</h2>
+  $("#detailBody").innerHTML=`<h2>${icon("ship","ic-detail ship")}${esc(s.name||("MMSI "+s.mmsi))}</h2>
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong>
@@ -1529,14 +1542,14 @@ async function refresh(){
   refreshCtl = new AbortController();
   const signal = refreshCtl.signal;
   renderMarkers(); /* dati in cache subito a schermo */
-  setStatus(countInArea() ? `${mode==="voli"?"✈":"▲"} ${countInArea()} in quest'area · aggiorno…` : (mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…"));
+  setStatus(countInArea() ? `${countInArea()} ${mode==="voli"?"aerei":"navi"} in quest'area · aggiorno…` : (mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…"));
   try{
     await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
     if(gen !== refreshGen || signal.aborted) return;
     renderMarkers(); /* aggiorna solo i marker: mai ricentrare la mappa qui */
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
     /* Conteggio NELL'AREA VISIBILE, coerente col contatore in alto: prima
-       lo status diceva "in quest'area ✈ 40" (totale in memoria) mentre il
+       lo status diceva "in quest'area 40 aerei" (totale in memoria) mentre il
        contatore mostrava 0 dopo un pan in area nuova. */
     const inArea = countInArea();
     if(!countInArea(false)){
@@ -1546,7 +1559,7 @@ async function refresh(){
       if(emptyRetries < 6){ emptyRetries++; scheduleRefresh(5000); }
     } else {
       emptyRetries = 0;
-      setStatus(`Aggiornato ${now} · in quest'area ${mode==="voli" ? "✈ "+inArea : "▲ "+inArea}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
+      setStatus(`Aggiornato ${now} · in quest'area ${inArea} ${mode==="voli" ? "aerei" : "navi"}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
     }
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen) armRefreshTimer(); }

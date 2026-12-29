@@ -24,38 +24,64 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261229t">
+  <link rel="stylesheet" href="style.css?v=20261229u">
 </head>
 <body>
   <main id="app">
+    <!-- Icone SVG lineari (stile Lucide, stroke currentColor): niente emoji nell'UI. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
+      <symbol id="i-locate" viewBox="0 0 24 24"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-plane" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+      <symbol id="i-ship" viewBox="0 0 24 24"><path d="M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1 .6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M19.38 20A11.6 11.6 0 0 0 21 14l-9-4-9 4c0 2.9.94 5.34 2.81 7.76"/><path d="M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6"/><path d="M12 10v4"/><path d="M12 2v3"/></symbol>
+      <symbol id="i-wind" viewBox="0 0 24 24"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></symbol>
+      <symbol id="i-rain" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></symbol>
+      <symbol id="i-thermo" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    </defs></svg>
     <div id="map" aria-label="WARadar: mappa mondiale di voli e navi"></div>
 
     <header class="topbar glass">
       <div class="brand">
         <img id="accountAvatar" class="account-avatar" alt="" hidden><span id="accountInitial" class="account-avatar account-initial" aria-hidden="true">W</span><span class="live-dot" aria-hidden="true"></span>
         <div>
-          <strong><span class="app-name">WARadar</span> <span class="plane-count">✈ 0</span> <span class="ship-count">▲ 0</span></strong>
+          <strong><span class="app-name">WARadar</span> <span class="plane-count"><svg class="ic ic-count" aria-hidden="true"><use href="#i-plane"></use></svg><span id="planeCountNum">0</span></span> <span class="ship-count"><svg class="ic ic-count" aria-hidden="true"><use href="#i-ship"></use></svg><span id="shipCountNum">0</span></span></strong>
           <small class="brand-sub"><span id="accountName" class="account-name" hidden></span><span id="status">Caricamento dati reali…</span></small>
         </div>
       </div>
       <div class="top-actions">
-        <button id="locateBtn" class="icon-btn" type="button" title="Centra sulla mia posizione" aria-label="Centra sulla mia posizione">◎</button>
-        <button id="pauseBtn" class="icon-btn" type="button" title="Pausa aggiornamenti" aria-label="Pausa aggiornamenti">Ⅱ</button>
-        <button id="refreshBtn" class="icon-btn refresh-btn" type="button" title="Aggiorna ora i dati" aria-label="Aggiorna ora i dati"><span class="refresh-icon" aria-hidden="true">⟳</span></button>
-        <button id="settingsBtn" class="icon-btn" type="button" title="Impostazioni" aria-label="Impostazioni" aria-expanded="false">⚙</button>
-        <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false">Filtri <span id="hiddenCount"></span></button>
+        <button id="locateBtn" class="icon-btn" type="button" title="Centra sulla mia posizione" aria-label="Centra sulla mia posizione"><svg class="ic " aria-hidden="true"><use href="#i-locate"></use></svg></button>
+        <button id="pauseBtn" class="icon-btn" type="button" title="Pausa aggiornamenti" aria-label="Pausa aggiornamenti"><svg class="ic " aria-hidden="true"><use href="#i-pause"></use></svg></button>
+        <button id="refreshBtn" class="icon-btn refresh-btn" type="button" title="Aggiorna ora i dati" aria-label="Aggiorna ora i dati"><svg class="ic refresh-icon" aria-hidden="true"><use href="#i-refresh"></use></svg></button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="Impostazioni" aria-label="Impostazioni" aria-expanded="false"><svg class="ic " aria-hidden="true"><use href="#i-gear"></use></svg></button>
+        <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sliders"></use></svg>Filtri <span id="hiddenCount"></span></button>
       </div>
     </header>
 
     <nav class="mode-switch glass" aria-label="Modalità">
-      <button id="modeFlights" type="button" aria-pressed="true">✈ Voli</button>
-      <button id="modeShips" type="button" aria-pressed="false">▲ Navi</button>
+      <button id="modeFlights" type="button" aria-pressed="true"><svg class="ic ic-mode" aria-hidden="true"><use href="#i-plane"></use></svg>Voli</button>
+      <button id="modeShips" type="button" aria-pressed="false"><svg class="ic ic-mode" aria-hidden="true"><use href="#i-ship"></use></svg>Navi</button>
     </nav>
 
     <section id="panel" class="panel glass" aria-label="Ricerca e filtri">
       <div class="search-row">
         <input id="search" type="search" inputmode="search" autocomplete="off" placeholder="Cerca AZ610 o registrazione…">
-        <button id="searchBtn" type="button">Cerca</button>
+        <button id="searchBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-search"></use></svg>Cerca</button>
       </div>
       <nav class="regions" aria-label="Regioni">
         <button data-region="world" class="active" type="button">Mondo</button>
@@ -66,11 +92,11 @@
         <button data-region="oceania" type="button">Oceania</button>
       </nav>
       <div class="filter-group" id="flightGroup">
-        <span class="group-icon plane">✈</span>
+        <span class="group-icon plane"><svg class="ic " aria-hidden="true"><use href="#i-plane"></use></svg></span>
         <div id="flightFilters" class="chips"></div>
       </div>
       <div class="filter-group" id="shipGroup" hidden>
-        <span class="group-icon ship">▲</span>
+        <span class="group-icon ship"><svg class="ic " aria-hidden="true"><use href="#i-ship"></use></svg></span>
         <div id="shipFilters" class="chips"></div>
       </div>
       <p class="limits">
@@ -79,78 +105,98 @@
         perché quelle fonti non inviano header CORS; l'area visibile carica per prima.
         Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano. Meteo a zone interpolate da griglia Open-Meteo (non radar).
       </p>
-      <p class="build">WARadar · Build 20261229t · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+      <p class="build">WARadar · Build 20261229u · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
     </section>
 
-    <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni">
-      <h2>Impostazioni</h2>
-      <div class="set-row account-row">
-        <img id="settingsAvatar" class="settings-avatar" alt="" hidden>
-        <span id="settingsInitial" class="settings-avatar account-initial" aria-hidden="true">W</span>
-        <div class="set-actions">
-          <button id="avatarGalleryBtn" type="button">🖼 Galleria</button>
-          <button id="avatarPhotoBtn" type="button">📷 Foto</button>
-          <button id="avatarRemoveBtn" type="button">Rimuovi</button>
+    <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni" role="dialog" aria-modal="false">
+      <div class="settings-head">
+        <div>
+          <h2>Impostazioni</h2>
+          <p>Profilo e preferenze, salvati su questo dispositivo.</p>
         </div>
-        <input id="avatarGallery" type="file" accept="image/*" hidden>
-        <input id="avatarPhoto" type="file" accept="image/*" capture="environment" hidden>
+        <button id="settingsClose" class="close-btn" type="button" aria-label="Chiudi impostazioni" title="Chiudi"><svg class="ic " aria-hidden="true"><use href="#i-x"></use></svg></button>
       </div>
-      <label class="set-label">Nome account
-        <input id="setName" type="text" maxlength="40" placeholder="Il tuo nome" autocomplete="name">
-      </label>
-      <div class="set-label">Colore accento
-        <div class="swatches" id="accentSwatches"></div>
-        <label class="inline-label">Colore libero <input id="setAccent" type="color" value="#ffb02e"></label>
+      <div class="settings-scroll">
+        <div class="set-card">
+          <h3><svg class="ic ic-card" aria-hidden="true"><use href="#i-user"></use></svg>Account</h3>
+          <div class="set-row account-row">
+            <img id="settingsAvatar" class="settings-avatar" alt="" hidden>
+            <span id="settingsInitial" class="settings-avatar account-initial" aria-hidden="true">W</span>
+            <div class="set-actions">
+              <button id="avatarGalleryBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-image"></use></svg>Galleria</button>
+              <button id="avatarPhotoBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-camera"></use></svg>Foto</button>
+              <button id="avatarRemoveBtn" class="btn-danger-ghost" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"></use></svg>Rimuovi</button>
+            </div>
+            <input id="avatarGallery" type="file" accept="image/*" hidden>
+            <input id="avatarPhoto" type="file" accept="image/*" capture="environment" hidden>
+          </div>
+          <label class="set-label">Nome account
+            <input id="setName" type="text" maxlength="40" placeholder="Il tuo nome" autocomplete="name">
+          </label>
+        </div>
+        <div class="set-card">
+          <h3><svg class="ic ic-card" aria-hidden="true"><use href="#i-palette"></use></svg>Aspetto</h3>
+          <div class="set-label">Colore accento
+            <div class="swatches" id="accentSwatches"></div>
+            <label class="inline-label">Colore libero <input id="setAccent" type="color" value="#ffb02e" aria-label="Colore accento libero"></label>
+          </div>
+          <label class="set-label">Tema
+            <select id="setTheme">
+              <option value="dark">Scuro</option><option value="midnight">Blu notte</option>
+              <option value="forest">Verde bosco</option><option value="light">Chiaro (interfaccia)</option>
+            </select>
+          </label>
+          <label class="set-label">Font
+            <select id="setFont">
+              <option value="system">Sistema</option><option value="rounded">Arrotondato</option>
+              <option value="serif">Serif classico</option><option value="mono">Monospazio</option>
+              <option value="poppins">Poppins (Google Fonts)</option>
+              <option value="grotesk">Space Grotesk (Google Fonts)</option>
+            </select>
+          </label>
+        </div>
+        <div class="set-card">
+          <h3><svg class="ic ic-card" aria-hidden="true"><use href="#i-map"></use></svg>Mappa</h3>
+          <label class="set-label">Dimensione sagome <span id="shapeScaleVal" class="set-value"></span>
+            <input id="setShapeScale" type="range" min="0.7" max="1.5" step="0.05">
+          </label>
+          <label class="set-check"><span>Animazioni</span><input id="setAnimations" type="checkbox" role="switch"></label>
+          <label class="set-label">Unità velocità
+            <select id="setUnits"><option value="kmh">km/h</option><option value="kn">nodi</option></select>
+          </label>
+        </div>
+        <div class="set-card">
+          <h3><svg class="ic ic-card" aria-hidden="true"><use href="#i-flag"></use></svg>All'avvio</h3>
+          <label class="set-label">Modalità all'avvio
+            <select id="setDefaultMode"><option value="voli">Voli</option><option value="navi">Navi</option></select>
+          </label>
+          <div class="set-label">Meteo all'avvio
+            <label class="set-check"><span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-wind"></use></svg>Vento</span><input type="checkbox" role="switch" data-set-weather="wind"></label>
+            <label class="set-check"><span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-rain"></use></svg>Pioggia</span><input type="checkbox" role="switch" data-set-weather="rain"></label>
+            <label class="set-check"><span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-thermo"></use></svg>Temperatura</span><input type="checkbox" role="switch" data-set-weather="temp"></label>
+          </div>
+        </div>
+        <p class="limits privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"></use></svg><span>Avatar, nome e preferenze restano solo su questo dispositivo/browser (memoria locale): non vengono inviati a nessun server. Cancellando i dati del browser si perdono.</span></p>
+        <p id="settingsMsg" class="limits" role="status"></p>
+        <button id="settingsReset" class="reset-btn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-reset"></use></svg>Ripristina impostazioni</button>
       </div>
-      <label class="set-label">Tema
-        <select id="setTheme">
-          <option value="dark">Scuro</option><option value="midnight">Blu notte</option>
-          <option value="forest">Verde bosco</option><option value="light">Chiaro (interfaccia)</option>
-        </select>
-      </label>
-      <label class="set-label">Font
-        <select id="setFont">
-          <option value="system">Sistema</option><option value="rounded">Arrotondato</option>
-          <option value="serif">Serif classico</option><option value="mono">Monospazio</option>
-          <option value="poppins">Poppins (Google Fonts)</option>
-          <option value="grotesk">Space Grotesk (Google Fonts)</option>
-        </select>
-      </label>
-      <label class="set-label">Dimensione sagome <span id="shapeScaleVal"></span>
-        <input id="setShapeScale" type="range" min="0.7" max="1.5" step="0.05">
-      </label>
-      <label class="set-check"><input id="setAnimations" type="checkbox"> Animazioni</label>
-      <label class="set-label">Unità velocità
-        <select id="setUnits"><option value="kmh">km/h</option><option value="kn">nodi</option></select>
-      </label>
-      <label class="set-label">Modalità all'avvio
-        <select id="setDefaultMode"><option value="voli">✈ Voli</option><option value="navi">▲ Navi</option></select>
-      </label>
-      <div class="set-label">Meteo all'avvio
-        <label class="set-check"><input type="checkbox" data-set-weather="wind"> Vento</label>
-        <label class="set-check"><input type="checkbox" data-set-weather="rain"> Pioggia</label>
-        <label class="set-check"><input type="checkbox" data-set-weather="temp"> Temperatura</label>
-      </div>
-      <p class="limits">Avatar, nome e preferenze restano solo su questo dispositivo/browser (memoria locale): non vengono inviati a nessun server. Cancellando i dati del browser si perdono.</p>
-      <p id="settingsMsg" class="limits" role="status"></p>
-      <button id="settingsReset" class="reset-btn" type="button">Ripristina impostazioni</button>
     </section>
 
     <section id="detail" class="detail glass" hidden>
-      <button id="detailClose" class="detail-close" type="button" aria-label="Chiudi dettaglio">×</button>
+      <button id="detailClose" class="detail-close" type="button" aria-label="Chiudi dettaglio"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"></use></svg></button>
       <div id="detailBody"></div>
     </section>
 
     <footer class="weatherbar glass" aria-label="Meteo">
       <strong>Meteo</strong>
-      <button data-weather="wind" type="button" aria-pressed="false">≋ Vento</button>
-      <button data-weather="rain" type="button" aria-pressed="false">☂ Pioggia</button>
-      <button data-weather="temp" type="button" aria-pressed="false">🌡 Temp.</button>
+      <button data-weather="wind" type="button" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-wind"></use></svg>Vento</button>
+      <button data-weather="rain" type="button" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-rain"></use></svg>Pioggia</button>
+      <button data-weather="temp" type="button" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-thermo"></use></svg>Temp.</button>
       <span id="weatherStatus"></span>
     </footer>
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261229t"></script>
+  <script defer src="app.js?v=20261229u"></script>
 </body>
 </html>
