@@ -6,8 +6,12 @@
   <meta name="theme-color" content="#07111f">
   <title>Mappa voli e navi in tempo reale</title>
   <meta name="description" content="Mappa mondiale interattiva con voli, navi e meteo aggiornati in tempo reale.">
+  <link rel="preconnect" href="https://unpkg.com" crossorigin>
+  <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+  <link rel="preconnect" href="https://corsproxy.link" crossorigin>
+  <link rel="preconnect" href="https://corsproxy.site" crossorigin>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=20261229k">
+  <link rel="stylesheet" href="style.css?v=20261229l">
 </head>
 <body>
   <main id="app">
@@ -56,11 +60,11 @@
       </div>
       <p class="limits">
         Modalità esclusiva: vedi o solo voli o solo navi (l'altra fonte non viene caricata).
-        Voli: airplanes.live diretto, con riserva adsb.fi/adsb.lol tramite proxy CORS pubblici
-        (corsproxy.link / corsproxy.site), perché quelle fonti non inviano header CORS.
+        Voli: adsb.fi/adsb.lol tramite proxy CORS pubblici (corsproxy.link / corsproxy.site),
+        perché quelle fonti non inviano header CORS; l'area visibile carica per prima.
         Navi AIS gratuite soprattutto costiere e nei porti, non in pieno oceano. Meteo a zone interpolate da griglia Open-Meteo (non radar).
       </p>
-      <p class="build">Build 20261229k · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
+      <p class="build">Build 20261229l · sagome per tipo · meteo a zone colorate · mezzi visibili anche a zoom mondiale</p>
     </section>
 
     <section id="detail" class="detail glass" hidden>
@@ -77,7 +81,7 @@
     </footer>
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="app.js?v=20261229k"></script>
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="app.js?v=20261229l"></script>
 </body>
 </html>

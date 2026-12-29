@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229k";
+const BUILD = "20261229l";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -21,9 +21,9 @@ const map = L.map("map", {
    riprodotto in locale con tile ritardate 900 ms: 0 tile caricate a metà
    zoom-out). keepBuffer:2 precarica il contorno per pan fluidi. */
 const tileOpts = {
-  maxZoom:18, maxNativeZoom:16, keepBuffer:2,
+  maxZoom:18, maxNativeZoom:16, keepBuffer:1,
   updateWhenIdle:false, updateWhenZooming:true,
-  attribution:'© OpenStreetMap · Esri · Voli airplanes.live/adsb.fi/adsb.lol · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
+  attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol · Navi Open Waters/facha.dev/Digitraffic · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
@@ -48,7 +48,7 @@ function makeOverlay(paneName){
 }
 const weatherOverlay = makeOverlay("weatherPane");
 const vehicleOverlay = makeOverlay("vehiclePane");
-const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
+const DPR = Math.min(window.devicePixelRatio || 1, 1.5);
 function sizeOverlays(){
   const size = map.getSize(), tl = map.containerPointToLayerPoint([0,0]);
   for(const o of [weatherOverlay, vehicleOverlay]){
@@ -93,10 +93,10 @@ function persistFlights(){
   clearTimeout(persistTimer);
   persistTimer = setTimeout(()=>{
     try{
-      const items=[...flights.values()].slice(0,3500).map(a=>({hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,alt_baro:a.alt_baro,category:a.category,source:a.source,seenAt:a.seenAt}));
+      const items=[...flights.values()].sort((a,b)=>b.seenAt-a.seenAt).slice(0,1800).map(a=>({hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,alt_baro:a.alt_baro,category:a.category,source:a.source,seenAt:a.seenAt}));
       localStorage.setItem("mappa-voli-cache", JSON.stringify({t:Date.now(),items}));
     }catch(e){}
-  }, 3000);
+  }, 8000);
 }
 let paused = false, detailOpenSince = 0;
 let mode = "voli";
@@ -163,7 +163,7 @@ const guaranteedCenters = [[-23,-46],[-22.9,-43.2],[-34,-58],[-33.4,-70.7],[-12,
 function queryCenters(){
   const z = map.getZoom(), b = viewBounds(0.1), c = map.getCenter();
   if(z >= 8) return [[c.lat, c.lng]];
-  const cap = z<=2 ? 48 : z===3 ? 36 : z===4 ? 28 : z===5 ? 18 : z===6 ? 10 : 4;
+  const cap = z<=2 ? 48 : z===3 ? 32 : z===4 ? 24 : z===5 ? 14 : z===6 ? 8 : 3;
   const south=clamp(b.getSouth(),-72,80), north=clamp(b.getNorth(),-72,80);
   const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
   const hDeg = Math.max(north-south, 2), wDeg = Math.max(east-west, 2);
@@ -222,100 +222,154 @@ function classifyFlight(a, militaryIds){
   return "altri";
 }
 const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
-let centerRotation = 0;
+/* Rotte voli verificate dal vivo 2026-12-29 con Origin GitHub Pages:
+   adsb.fi/adsb.lol diretti NON inviano header CORS (browser li blocca);
+   via corsproxy.link/corsproxy.site rispondono 200 con CORS * (~1 s da
+   server, ma 429 frequenti sotto carico: il rate-limit è il collo di
+   bottiglia). airplanes.live diretto ora richiede API key (403
+   "Missing or invalid API key", verificato 2026-12-29): rimosso.
+   OpenSky: CORS solo per la propria origin, inutilizzabile. */
+function flightRoutes(radius){
+  return [
+    {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
+    {label:"adsb.fi via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
+  ];
+}
+function countInArea(){
+  const vb = viewBounds(0.03);
+  return mode==="voli"
+    ? [...flights.values()].filter(a=>inView(a.lat,a.lon,vb)).length
+    : [...ships.values()].filter(x=>inView(x.lat,x.lon,vb)).length;
+}
 async function loadFlights(signal){
   const z = map.getZoom(), b = viewBounds(0.12);
-  /* Rotazione dell'ordine centri a ogni refresh (i garantiti sudamericani
-     restano in testa): i proxy CORS danno 429 dopo ~6 richieste/minuto
-     (verificato dal vivo 2026-12-29 simulando il caricamento mondiale:
-     6 centri ok, poi 429 su entrambe le rotte adsb.lol). Con ordine fisso
-     e cache 60 s il budget andava sempre ai primi centri (Nord America/
-     Europa) e la coda — Sud America incluso — non veniva MAI raggiunta.
-     Cache 3 min: i centri già scaricati non consumano budget, così a ogni
-     refresh il budget va ai centri mancanti e la copertura si accumula
-     (fusione 12 min sotto). */
   const all = queryCenters();
+  /* PRIORITÀ ASSOLUTA all'area guardata: centro vista (o posizione utente
+     se dentro la vista). Prima l'ordine bilanciato per settori seppelliva
+     il centro e il rendering avveniva solo a TUTTI i centri finiti:
+     contatore 0 per decine di secondi su 4G (screenshot 2026-12-29). */
+  const priority = (userLatLng && inView(userLatLng[0], userLatLng[1], b) && z>=6)
+    ? [userLatLng[0], userLatLng[1]] : all[0];
   const isGuaranteed = p => guaranteedCenters.some(g=>g[0]===p[0]&&g[1]===p[1]);
-  const head = all.filter(isGuaranteed).slice(0,4), rest = all.filter(p=>!head.includes(p)); /* 4 garantiti nel burst, gli altri in coda prioritaria */
-  /* Ordine bilanciato per settore di longitudine (6 settori da 60°):
-     il budget iniziale copre TUTTI i continenti a rotazione, non solo
-     i primi centri. I centri non raggiunti vanno in coda background. */
+  const near = (p,q)=>Math.abs(p[0]-q[0])<0.05 && Math.abs(p[1]-q[1])<0.05;
+  const head = all.filter(p=>isGuaranteed(p)&&!near(p,priority)).slice(0,4);
+  const rest = all.filter(p=>!near(p,priority)&&!head.includes(p));
+  /* Resto bilanciato per settore di longitudine (6 settori da 60°):
+     tutti i continenti a rotazione, Sud America garantito in testa. */
   const sectors=[[],[],[],[],[],[]];
   for(const q of rest) sectors[clamp(Math.floor((q[1]+180)/60),0,5)].push(q);
   const balanced=[];
   for(let i=0,added=true;added;i++){ added=false;
     for(const sec of sectors) if(sec[i]){ balanced.push(sec[i]); added=true; } }
-  const centers = [...head, ...balanced];
+  const centers = [priority, ...head, ...balanced];
   const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
-  if(z <= 6){
-    for(const url of [
-      "https://api.airplanes.live/v2/mil",
-      corsProxy("corsproxy.link", "https://opendata.adsb.fi/api/v2/mil"),
-      corsProxy("corsproxy.site", "https://api.adsb.lol/v2/mil")
-    ]){
-      try{
-        const mil = await fetchJson(url, 9000, signal, 300000);
-        for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
-        if(militaryIds.size) break;
-      }catch(e){ if(signal.aborted) throw e; errors++; }
-    }
-  }
-  /* Catena rotte verificata dal vivo 2026-12-29 con Origin GitHub Pages:
-     1) airplanes.live diretto (CORS ok, ma 403 su alcune reti/IP);
-     2) adsb.fi via corsproxy.link (200, Access-Control-Allow-Origin: *);
-     3) adsb.lol via corsproxy.site (200, Access-Control-Allow-Origin: *).
-     adsb.fi/adsb.lol diretti non inviano header CORS: il browser li blocca.
-     Raggio max fonte: 250 nm (500 nm = HTTP 400 verificato). */
-  const routes = [
-    {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"airplanes.live", url:(lat,lon)=>`https://api.airplanes.live/v2/point/${lat.toFixed(1)}/${lon.toFixed(1)}/${radius}`}
-  ];
-  /* Fallback PER CENTRO, non per rotta globale: prima, se una rotta dava
-     qualche risultato (es. Europa) ma era in rate-limit sulle Americhe
-     (adsb.fi 429 verificato 2026-12-29), i centri mancanti non venivano
-     mai riprovati e l'America restava vuota. Ora ogni centro prova le
-     rotte in ordine finché una risponde; cooldown su 429 per rotta. */
-  /* Budget di rete per refresh: max 12 centri scaricati davvero (i hit
-     di cache sono gratis); oltre, i centri restano ai dati fusi e al
-     refresh successivo, con ordine ruotato. Niente martellamento 429. */
-  let networkOk = 0;
+  const routes = flightRoutes(radius);
   const loadedKeys = new Set();
-  const jobs = centers.map(([lat,lon], idx) => async () => {
-    /* Le due rotte adsb.lol si alternano come prima scelta per centro:
-       il budget rate-limit si spalma sui due proxy. */
-    const ordered = idx % 2 ? [routes[1], routes[0], routes[2], routes[3]] : routes;
+  let firstShown = false;
+  /* Fusione + rendering PROGRESSIVI: appena un centro risponde, i suoi
+     aerei compaiono subito, senza aspettare gli altri centri. */
+  const merge = (data, label) => {
+    for(const a of data.ac||data.aircraft||[]){
+      if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
+      const item = {...a, category:classifyFlight(a,militaryIds), source:label, seenAt:Date.now()};
+      found.set(a.hex.toLowerCase(), item);
+      flights.set(a.hex.toLowerCase(), item);
+    }
+    renderMarkers();
+    if(!firstShown && countInArea() > 0){
+      firstShown = true;
+      setStatus(`✈ ${countInArea()} in quest'area · carico il resto…`);
+    }
+  };
+  const cachedData = (lat,lon) => {
+    for(const route of routes){
+      const hit = fetchCache.get(route.url(lat,lon));
+      if(hit && Date.now()-hit.t < 180000) return {data:hit.data, label:route.label};
+    }
+    return null;
+  };
+  /* Centro prioritario: RACE parallela su tutte le rotte, prima risposta
+     vince e le altre vengono annullate. Timeout breve (7 s): su 4G una
+     rotta lenta non deve bloccare le altre. Cooldown ignorato qui: è
+     l'area che l'utente sta guardando. */
+  const fetchPriority = async ([lat,lon]) => {
+    const hit = cachedData(lat,lon);
+    if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); return; }
+    const ctls = routes.map(()=>new AbortController());
+    const onAbort = ()=>ctls.forEach(c=>c.abort());
+    if(signal.aborted) throw new Error("abort");
+    signal.addEventListener("abort", onAbort, {once:true});
+    try{
+      const winner = await Promise.any(routes.map(async (route,i)=>{
+        try{
+          const data = await fetchJson(route.url(lat,lon), 7000, ctls[i].signal, 180000);
+          sourceOk(route.label);
+          return {data, label:route.label, i};
+        }catch(e){ if(!ctls[i].signal.aborted) sourceFailed(route.label, e); throw e; }
+      }));
+      ctls.forEach((c,i)=>{ if(i!==winner.i) c.abort(); });
+      ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
+      merge(winner.data, winner.label);
+    }catch(e){
+      errors++;
+      if(signal.aborted) throw e;
+    } finally { signal.removeEventListener("abort", onAbort); }
+  };
+  await fetchPriority(priority);
+  if(signal.aborted) throw new Error("abort");
+  /* Feed militari SOLO in background, mai bloccante (prima: fino a 3
+     tentativi sequenziali da 9 s PRIMA del primo aereo a zoom largo).
+     Quando arriva, riclassifica e ridisegna. */
+  if(z <= 6){
+    (async ()=>{
+      for(const url of [
+        corsProxy("corsproxy.site", "https://opendata.adsb.fi/api/v2/mil"),
+        corsProxy("corsproxy.link", "https://api.adsb.lol/v2/mil")
+      ]){
+        try{
+          const mil = await fetchJson(url, 8000, null, 300000);
+          for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
+          if(militaryIds.size){
+            for(const a of flights.values())
+              if(militaryIds.has(a.hex.toLowerCase())) a.category = "militari";
+            renderMarkers();
+            break;
+          }
+        }catch(e){ /* background: silenzioso */ }
+      }
+    })();
+  }
+  /* Centri restanti: budget rete 11 centri (i hit cache sono gratis),
+     3 in parallelo, rotte alternate con fallback, timeout 7 s,
+     rendering progressivo a ogni centro. La copertura mondiale viene
+     DOPO, in coda a bassa priorità, mai in competizione col locale. */
+  let networkOk = 0;
+  const jobs = centers.slice(1).map(([lat,lon], idx) => async () => {
+    const hit = cachedData(lat,lon);
+    if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); return; }
+    if(networkOk >= 11) return;
+    const ordered = routes.map((_,k)=>routes[(idx+k)%routes.length]);
     for(const route of ordered){
       if(!sourceReady(route.label)) continue;
-      const url = route.url(lat,lon);
-      const hit = fetchCache.get(url);
-      const cached = hit && Date.now()-hit.t < 180000;
-      if(!cached && networkOk >= 12) return;
+      if(networkOk >= 11) return;
       try{
-        const data = await fetchJson(url, 12000, signal, 180000);
-        sourceOk(route.label); ok++; if(!cached) networkOk++;
+        const data = await fetchJson(route.url(lat,lon), 7000, signal, 180000);
+        sourceOk(route.label); ok++; networkOk++;
         loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
-        for(const a of data.ac||data.aircraft||[]){
-          if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
-          found.set(a.hex.toLowerCase(), {...a, category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now()});
-        }
+        merge(data, route.label);
         return;
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
     }
   });
-  await inBatches(jobs, 2, signal);
-  /* Fusione con i dati precedenti: se una query fallisce (rate-limit),
-     i mezzi già noti restano visibili invece di svuotare la mappa. */
+  await inBatches(jobs, 3, signal);
+  /* Dati recenti noti restano visibili se una query salta un giro. */
   const cutoff = Date.now() - 12*60*1000;
   for(const [id,a] of flights) if(a.seenAt > cutoff && !found.has(id)) found.set(id, a);
   if(found.size || ok) flights = found;
   persistFlights();
-  /* Copertura progressiva: i centri non scaricati in questo giro vanno
-     in coda background con pacing rispettoso (1 richiesta ogni 5 s,
-     rotte alternate: ~6/min per rotta). In ~2 minuti la vista mondiale
-     si completa su tutti i continenti senza martellare i proxy. */
   const missing = centers.filter(([lat,lon])=>!loadedKeys.has(lat.toFixed(1)+","+lon.toFixed(1)));
   coverageTotal = centers.length; coverageLoaded = centers.length - missing.length;
   startCoverageQueue(missing, radius, militaryIds);
@@ -326,21 +380,17 @@ function startCoverageQueue(missing, radius, militaryIds){
   clearTimeout(coverageTimer);
   const gen = ++coverageGen;
   if(!missing.length || mode!=="voli") return;
-  const routes = [
-    {label:"adsb.lol via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.lol via corsproxy.site", url:(lat,lon)=>corsProxy("corsproxy.site", `https://api.adsb.lol/v2/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)},
-    {label:"adsb.fi via corsproxy.link", url:(lat,lon)=>corsProxy("corsproxy.link", `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(1)}/lon/${lon.toFixed(1)}/dist/${radius}`)}
-  ];
+  const routes = flightRoutes(radius);
   let idx = 0;
   const step = async () => {
     if(gen !== coverageGen || mode!=="voli" || paused || document.hidden) return;
     if(idx >= missing.length) return;
     const [lat,lon] = missing[idx++];
-    const ordered = idx%2 ? [routes[1],routes[0],routes[2]] : routes;
+    const ordered = routes.map((_,k)=>routes[(idx+k)%routes.length]);
     for(const route of ordered){
       if(!sourceReady(route.label)) continue;
       try{
-        const data = await fetchJson(route.url(lat,lon), 12000, null, 180000);
+        const data = await fetchJson(route.url(lat,lon), 8000, null, 180000);
         sourceOk(route.label);
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
@@ -348,14 +398,14 @@ function startCoverageQueue(missing, radius, militaryIds){
         }
         coverageLoaded++;
         renderMarkers(); persistFlights();
-        setStatus(`✈ ${flights.size} in quest'area · caricamento copertura ${coverageLoaded}/${coverageTotal}…`);
+        setStatus(`✈ ${countInArea()} in quest'area · caricamento copertura ${coverageLoaded}/${coverageTotal}…`);
         break;
       }catch(e){ sourceFailed(route.label, e); }
     }
-    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 4000);
-    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ✈ ${flights.size} · copertura completa`);
+    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 5000);
+    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ✈ ${countInArea()} · copertura completa`);
   };
-  coverageTimer = setTimeout(step, 4000);
+  coverageTimer = setTimeout(step, 5000);
 }
 function shipCategory(type){
   const t=Number(type);
@@ -414,7 +464,7 @@ async function loadShips(signal){
   if(sourceReady("openwaters")){
     const jobs = boxes.map(box => async () => {
       try{
-        const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,13000,signal,180000);
+        const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,9000,signal,180000);
         ok++; sourceOk("openwaters");
         for(const f of data.features||[]){
           const p=f.properties||{}, coords=f.geometry?.coordinates||[];
@@ -424,6 +474,8 @@ async function loadShips(signal){
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("openwaters", e); }
     });
     await inBatches(jobs, 3, signal);
+    for(const [id,x] of found) ships.set(id,x);
+    renderMarkers(); /* navi visibili subito, senza aspettare le altre fonti */
   }
   /* facha.dev (raggio 30 km, CORS verificato) sui porti visibili:
      gira sempre a zoom largo come copertura parallela, così se Open
@@ -432,7 +484,7 @@ async function loadShips(signal){
     const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,4));
     const jobs = fachaPorts.map(([lat,lon]) => async () => {
       try{
-        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,10000,signal,120000);
+        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,8000,signal,120000);
         ok++; sourceOk("facha");
         for(const s of Array.isArray(data)?data:[]){
           addShip(found,{mmsi:s.mmsi,name:s.name,type:s.type,vesselType:s.vesselType,lat:s.latitude,lon:s.longitude,
@@ -441,7 +493,10 @@ async function loadShips(signal){
         }
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("facha", e); }
     });
-    if(jobs.length) await inBatches(jobs, 3, signal);
+    if(jobs.length){ await inBatches(jobs, 3, signal);
+      for(const [id,x] of found) ships.set(id,x);
+      renderMarkers();
+    }
   }
   if(z>=4 && b.intersects(L.latLngBounds([54,10],[66,31])) && !signal.aborted && sourceReady("digitraffic")){
     try{
@@ -595,7 +650,7 @@ function drawVehicles(){
   drawnItems = [];
   const b = viewBounds(0.03);
   const s = shapeSize();
-  const cap = map.getZoom()<=3 ? 5000 : 6500;
+  const cap = window.innerWidth < 760 ? 3200 : 6500;
   if(mode === "voli"){
     const vis = [...flights.values()].filter(a=>activeFlights.has(a.category)&&inView(a.lat,a.lon,b));
     for(const a of distributedSample(vis, cap)){
@@ -636,8 +691,8 @@ function updateCounts(visF, visS){
   $(".plane-count").hidden = mode !== "voli";
   $(".ship-count").hidden = mode !== "navi";
   const b = viewBounds(0.03), fc={}, sc={};
-  for(const a of flights.values()) if(inView(a.lat,a.lon,b)) fc[a.category]=(fc[a.category]||0)+1;
-  for(const s of ships.values()) if(inView(s.lat,s.lon,b)) sc[s.category]=(sc[s.category]||0)+1;
+  if(mode==="voli") for(const a of flights.values()) if(inView(a.lat,a.lon,b)) fc[a.category]=(fc[a.category]||0)+1;
+  else for(const s of ships.values()) if(inView(s.lat,s.lon,b)) sc[s.category]=(sc[s.category]||0)+1;
   for(const k of Object.keys(flightCats)) $("#count-flight-"+k).textContent = fc[k]||0;
   for(const k of Object.keys(shipCats)) $("#count-ship-"+k).textContent = sc[k]||0;
 }
@@ -906,7 +961,8 @@ async function refresh(){
   if(refreshCtl) refreshCtl.abort(); /* annulla le fetch obsolete */
   refreshCtl = new AbortController();
   const signal = refreshCtl.signal;
-  setStatus("Aggiornamento area visibile…");
+  renderMarkers(); /* dati in cache subito a schermo */
+  setStatus(countInArea() ? `${mode==="voli"?"✈":"▲"} ${countInArea()} in quest'area · aggiorno…` : (mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…"));
   try{
     await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
     if(gen !== refreshGen || signal.aborted) return;
@@ -915,10 +971,7 @@ async function refresh(){
     /* Conteggio NELL'AREA VISIBILE, coerente col contatore in alto: prima
        lo status diceva "in quest'area ✈ 40" (totale in memoria) mentre il
        contatore mostrava 0 dopo un pan in area nuova. */
-    const vb = viewBounds(0.03);
-    const inArea = mode==="voli"
-      ? [...flights.values()].filter(a=>inView(a.lat,a.lon,vb)).length
-      : [...ships.values()].filter(s=>inView(s.lat,s.lon,vb)).length;
+    const inArea = countInArea();
     if(!inArea){
       /* Area nuova senza dati (o fonti in cooldown 429): non dichiarare
          "aggiornato" a vuoto, riprova presto finché l'area si popola. */
@@ -957,7 +1010,7 @@ map.on("moveend zoomend", ()=>{
 let gestureDrawAt = 0;
 map.on("zoom", ()=>{
   const now = performance.now();
-  if(now - gestureDrawAt < 90 || drawnItems.length > 2500) return;
+  if(now - gestureDrawAt < 130 || drawnItems.length > 1500) return;
   gestureDrawAt = now;
   renderMarkers();
 });
