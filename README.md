@@ -29,7 +29,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229f` (visibile nel pannello filtri; asset con query `?v=20261229f` per evitare cache vecchie).
+Build corrente: `20261229g` (visibile nel pannello filtri; asset con query `?v=20261229g` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 

@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229f";
+const BUILD = "20261229g";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -581,40 +581,76 @@ function drawWeather(){
     ctx.restore();
   }
 }
-let weatherCtl = null;
+let weatherCtl = null, weatherGen = 0;
 async function loadWeather(){
   if(!weatherOn.size){ weatherData=null; drawWeather(); $("#weatherLegend").hidden=true; $("#weatherStatus").textContent=""; return; }
   if(weatherCtl) weatherCtl.abort();
   weatherCtl = new AbortController();
+  const gen = ++weatherGen, signal = weatherCtl.signal;
   $("#weatherStatus").textContent="carico…";
   const b=map.getBounds(), z=map.getZoom();
   const cols = z<=2?24 : z<=4?22 : z<=6?18 : 14;
   const rows = z<=2?14 : z<=4?14 : 11;
+  /* Coordinate sempre valide per Open-Meteo: lat entro ±80 (oltre i
+     poli il modello non ha dati utili), lon normalizzata in [-180,180]
+     anche se la vista mondiale supera l'antimeridiano. */
   const south=clamp(b.getSouth(),-80,80), north=clamp(b.getNorth(),-80,80);
-  const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
+  let west=b.getWest(), east=b.getEast();
+  if(east-west >= 360){ west=-180; east=180; }
+  else { const shift=Math.floor((west+180)/360)*360; west-=shift; east-=shift;
+         if(east>180){ west-=360; east-=360; } }
   const points=[];
   for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
-    points.push([south+(north-south)*(j+.5)/rows, west+(east-west)*(i+.5)/cols]);
-  try{
-    /* Richieste spezzate (max 84 punti): a zoom mondiale la griglia
-       24x14 in una sola URL da 4,6 KB / 185 KB di risposta andava in
-       timeout nel browser ("meteo non disponibile"); a blocchi in
-       parallelo risponde in ~1 s, verificato dal vivo 2026-12-29. */
-    const chunks=[];
-    for(let i=0;i<points.length;i+=84) chunks.push(points.slice(i,i+84));
-    const parts=await Promise.all(chunks.map(chunk=>{
-      const lat=chunk.map(p=>p[0].toFixed(2)).join(","), lon=chunk.map(p=>p[1].toFixed(2)).join(",");
-      return fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=auto`,16000,weatherCtl.signal,600000);
-    }));
-    const rowsData=parts.flatMap(d=>Array.isArray(d)?d:[d]);
-    weatherData = {cols, rows, bounds:{south,north,west,east},
-      values: rowsData.map(r=>{ const c=r.current||{};
-        return {temp:c.temperature_2m, rain:Math.max(c.rain||0,(c.precipitation||0)-(c.snowfall||0)),
-                snow:c.snowfall||0, wind:c.wind_speed_10m}; })};
-    drawWeather();
-    $("#weatherStatus").textContent="Open-Meteo";
-    renderWeatherLegend();
-  }catch(e){ if(!weatherCtl.signal.aborted) $("#weatherStatus").textContent="meteo non disponibile"; }
+    points.push([clamp(south+(north-south)*(j+.5)/rows,-80,80),
+                 clamp(west+(east-west)*(i+.5)/cols,-180,180)]);
+  /* Blocchi piccoli (42 punti) a coppie, timezone=GMT e niente
+     variabili inutilizzate: risposta più leggera. Verificato dal vivo
+     2026-12-29: le 4 richieste mondiali da 84 punti rispondono 200 in
+     ~1 s da server, ma nel browser sotto carico (migliaia di mezzi) un
+     singolo blocco in timeout con Promise.all dichiarava TUTTO il
+     meteo non disponibile. Ora: allSettled + retry dei blocchi falliti
+     spezzati a metà + zone parziali; "non disponibile" solo a zero. */
+  const fetchChunk = chunk => {
+    const lat=chunk.map(p=>p[0].toFixed(2)).join(","), lon=chunk.map(p=>p[1].toFixed(2)).join(",");
+    return fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m&timezone=GMT`,25000,signal,600000);
+  };
+  const values = new Array(points.length).fill(null);
+  let okBlocks = 0, totalBlocks = 0;
+  async function runChunks(list){
+    for(let i=0;i<list.length;i+=2){
+      if(signal.aborted) return;
+      const batch = list.slice(i,i+2);
+      const settled = await Promise.allSettled(batch.map(c=>fetchChunk(c.pts)));
+      const retry = [];
+      settled.forEach((res,k)=>{
+        const {start,pts} = batch[k];
+        if(res.status==="fulfilled"){
+          const arr = Array.isArray(res.value) ? res.value : [res.value];
+          arr.forEach((r,j)=>{ const c=(r&&r.current)||{};
+            values[start+j] = {temp:c.temperature_2m,
+              rain:Math.max(c.rain||0,(c.precipitation||0)-(c.snowfall||0)),
+              snow:c.snowfall||0, wind:c.wind_speed_10m}; });
+          okBlocks++;
+        } else if(pts.length > 12){
+          const half = Math.ceil(pts.length/2);
+          retry.push({start, pts:pts.slice(0,half)}, {start:start+half, pts:pts.slice(half)});
+        }
+      });
+      if(retry.length){ totalBlocks += retry.length; await sleep(600); await runChunks(retry); }
+    }
+  }
+  const chunks=[];
+  for(let i=0;i<points.length;i+=42) chunks.push({start:i, pts:points.slice(i,i+42)});
+  totalBlocks = chunks.length;
+  await runChunks(chunks);
+  if(gen !== weatherGen || signal.aborted) return; /* vista cambiata: scarta */
+  const got = values.filter(Boolean).length;
+  if(!got){ $("#weatherStatus").textContent="meteo non disponibile"; return; }
+  weatherData = {cols, rows, bounds:{south,north,west,east},
+    values: values.map(v=>v||{temp:NaN,rain:0,snow:0,wind:NaN})};
+  drawWeather();
+  $("#weatherStatus").textContent = got < points.length ? "Open-Meteo (parziale)" : "Open-Meteo";
+  renderWeatherLegend();
 }
 function gradientCss(stops, alpha=false){
   const min=stops[0][0], max=stops[stops.length-1][0];
