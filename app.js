@@ -1,12 +1,12 @@
 "use strict";
-const BUILD = "20261230a";
+const BUILD = "20261230b";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 /* Icone SVG lineari dallo sprite in index.html: niente emoji nell'UI. */
 const icon = (name, cls="") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
-/* Diagnostica caricamento (build 20261230a): esiti per fonte, errori JS,
+/* Diagnostica caricamento (build 20261230b): esiti per fonte, errori JS,
    mezzi in memoria/in area. Visibile in Filtri: dal prossimo screenshot
    si capisce subito se il problema è rete, filtri o codice. */
 const diag = {startedAt:Date.now(), lastRefreshAt:0, lastOkAt:0, refreshes:0,
@@ -2120,9 +2120,9 @@ function showShip(s){
   renderShipRoute(s);
 }
 
-/* ---------- Diagnostica e auto-recupero (build 20261230a) ----------
+/* ---------- Diagnostica e auto-recupero (build 20261230b) ----------
    Se dopo 8 s in area ci sono 0 mezzi (o mezzi presenti ma tutti
-   nascosti dai filtri), WARadar si aiuta da solo: azzera i filtri
+   nascosti dai filtri), WAVRadar si aiuta da solo: azzera i filtri
    nascosti con avviso, svuota cache/cooldown fonti e riprova con le
    rotte riordinate per salute. Massimo un recupero ogni 30 s. */
 let lastRecoveryAt = 0, watchdogTimer = null;
@@ -2706,7 +2706,7 @@ function initShare(){
     catch(e){ $("#shareUrl").select(); document.execCommand?.("copy"); $("#shareMsg").textContent = "Link selezionato: copialo tu."; }
   };
   $("#shareNative").onclick = async ()=>{
-    try{ await navigator.share({title:"WARadar", text:"Guarda su WARadar", url:$("#shareUrl").value}); }catch(e){}
+    try{ await navigator.share({title:"WAVRadar", text:"Guarda su WAVRadar", url:$("#shareUrl").value}); }catch(e){}
   };
   document.addEventListener("pointerdown", e=>{
     const p = $("#sharePanel");
@@ -2886,4 +2886,4 @@ if(shared.lat!==null && shared.lon!==null) map.setView([shared.lat, shared.lon],
 if(shared.sel){ pendingSelection = shared.sel; pendingTries = 0; }
 if(settings.defaultWeather.length) applyDefaultWeather();
 refresh();
-console.info("WARadar build",BUILD);
+console.info("WAVRadar build",BUILD);

@@ -1,6 +1,6 @@
-# WARadar — voli, navi e satelliti in tempo reale
+# WAVRadar — voli, navi e satelliti in tempo reale
 
-WARadar è il nome del sito (titolo pagina, intestazione e README). L'URL resta https://zambellimatteo.github.io/mappa-voli-navi/ perché la repository GitHub si chiama ancora `mappa-voli-navi`: rinominarla cambierebbe l'URL e va deciso a parte.
+WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Water (navi), **A** = Air (aerei), **V** = Void (il vuoto, satelliti). Rinominato da WARadar il 2026-12-30; le chiavi localStorage `waradar-*` restano invariate per non perdere impostazioni e playlist salvate. L'URL resta https://zambellimatteo.github.io/mappa-voli-navi/ perché la repository GitHub si chiama ancora `mappa-voli-navi`: rinominarla cambierebbe l'URL e va deciso a parte.
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230a` (visibile nel pannello filtri; asset con query `?v=20261230a` per evitare cache vecchie).
+Build corrente: `20261230b` (visibile nel pannello filtri; asset con query `?v=20261230b` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -97,13 +97,13 @@ Segnalazione telefono 2026-12-29: la mappa faceva fatica con Vento+Pioggia+Tempe
 
 Correzioni: meteo composto una sola volta per dataset+layer attivi in un unico canvas a bassa risoluzione (griglia ×8, es. 224×128 px, blur a quella misura) e poi un solo `drawImage` ingrandito con smoothing per ridisegno, canvas meteo a DPR 1; sagome come sprite precalcolati per tipo/colore/dimensione/prua quantizzata a 10° (1 `drawImage` per mezzo), proiezione Mercatore manuale senza allocazioni per mezzo, hash precalcolato all'arrivo dei dati, record aereo ridotto ai soli campi usati; ridisegni coalesciti e limitati a uno ogni ~280 ms durante le raffiche di caricamento (immediati a fine gesto/filtri); cap sagome adattivo: se il frame di disegno supera ~26 ms il cap scende da solo (minimo 35% del massimo per zoom) e risale quando torna fluido; DPR mezzi 1,25 su telefono. Misure simulazione Node: sort campione 6.000 mezzi 4,78 → 1,72 ms; pixel meteo filtrati per ridisegno ~2,22 M → 0 (composite 28.672 px una tantum per dataset, upscale 329.160 px senza blur); operazioni sagome ~64.000 → 3.200 per frame a 3.200 mezzi. Aspetto zone/legende invariato.
 
-## Build 20261229q — impostazioni personali WARadar
+## Build 20261229q — impostazioni personali WAVRadar
 
 Pulsante Impostazioni (ingranaggio) nella barra: avatar account da galleria o foto (input `accept="image/*"`, foto con `capture="environment"` su mobile; ritaglio quadrato centrale, ridimensionamento canvas max 256 px, JPEG compresso, ripiego 160 px se la quota localStorage non basta), nome account mostrato in barra, colore accento (palette + colore libero, applicato a UI e rotta), tema interfaccia (Scuro/Blu notte/Verde bosco/Chiaro), font (sistema, arrotondato, serif, monospazio, Poppins e Space Grotesk da Google Fonts caricati solo se scelti, con fallback), dimensione sagome ×0,70–1,50, animazioni on/off, unità velocità km/h o nodi, modalità e layer meteo predefiniti all'avvio, ripristino impostazioni. Tutto persistente in localStorage con chiave versionata `waradar-settings-v1` e ripristinato prima del primo disegno tramite script inline in `<head>` (niente flash): avatar, nome e preferenze restano solo su questo dispositivo/browser, nessuna trasmissione a server; cancellando i dati del browser si perdono.
 
 ## Build 20261229r — barra meteo fluttuante e pulsante aggiorna
 
-Richieste da screenshot telefono 2026-12-29: (1) barra meteo in basso **fluttuante**, leggermente più in alto — staccata dal bordo inferiore (24 px + safe-area, sopra l'attribution), margini laterali 14 px, angoli più tondi e ombra marcata; scheda dettaglio e legenda meteo sollevate di conseguenza (96/92 px) così non vengono coperte. (2) Pulsante **⟳ Aggiorna** nella barra superiore: refresh manuale immediato dei mezzi nell'area visibile e del meteo attivo, con icona che ruota e stato "Aggiorno i dati…" durante il caricamento; svuota la cache breve (dati freschi, non quelli di 3 minuti fa), non tocca vista/zoom e, se era in pausa, riprende anche gli aggiornamenti automatici. (3) Barra superiore responsive a 390 px: avatar con pallino live sovrapposto, nome+stato su una riga con ellissi, contatore sotto il nome WARadar, icone compatte (posizione, pausa, aggiorna, impostazioni) e Filtri — tutto visibile senza tagli (breakpoint extra a 380 px).
+Richieste da screenshot telefono 2026-12-29: (1) barra meteo in basso **fluttuante**, leggermente più in alto — staccata dal bordo inferiore (24 px + safe-area, sopra l'attribution), margini laterali 14 px, angoli più tondi e ombra marcata; scheda dettaglio e legenda meteo sollevate di conseguenza (96/92 px) così non vengono coperte. (2) Pulsante **⟳ Aggiorna** nella barra superiore: refresh manuale immediato dei mezzi nell'area visibile e del meteo attivo, con icona che ruota e stato "Aggiorno i dati…" durante il caricamento; svuota la cache breve (dati freschi, non quelli di 3 minuti fa), non tocca vista/zoom e, se era in pausa, riprende anche gli aggiornamenti automatici. (3) Barra superiore responsive a 390 px: avatar con pallino live sovrapposto, nome+stato su una riga con ellissi, contatore sotto il nome WAVRadar, icone compatte (posizione, pausa, aggiorna, impostazioni) e Filtri — tutto visibile senza tagli (breakpoint extra a 380 px).
 
 ## Build 20261229s — affidabilità rotta dedotta dal callsign
 
@@ -248,7 +248,7 @@ escluse per quel caso, ma ora gestite comunque.
   niente ellissi. Mode-switch, azioni rapide e pannelli scendono di
   conseguenza.
 - **Watchdog auto-recupero**: se dopo 8 s ci sono 0 mezzi mostrati,
-  WARadar si aiuta da solo — se i mezzi ci sono ma i filtri li
+  WAVRadar si aiuta da solo — se i mezzi ci sono ma i filtri li
   nascondono, azzera i filtri con avviso; se non è arrivato nulla,
   svuota cache e cooldown fonti e riprova (max un recupero/30 s).
 - **Rotte ordinate per salute fonte**: le primarie sono il miglior
@@ -264,3 +264,13 @@ escluse per quel caso, ma ora gestite comunque.
   disegno, fallback a tempo se requestAnimationFrame resta sospeso
   nel browser in-app iOS, sblocco gesturing/canvas se moveend non
   arriva, contatore immediato sulle transizioni 0 <-> mezzi.
+
+## Build 20261230b — rinomina in WAVRadar
+
+Nome cambiato da WARadar a **WAVRadar**: **W** = Water (navi),
+**A** = Air (aerei), **V** = Void (il vuoto, satelliti). Aggiornati
+titolo tab, barra superiore, meta/og, pannelli, testi di stato,
+condivisione e README; spiegazione dell'acronimo in Impostazioni e
+nel pannello filtri. URL e repository invariati. Le chiavi
+localStorage `waradar-*` restano quelle esistenti, così impostazioni,
+playlist e preferenze salvate non si perdono con la rinomina.
