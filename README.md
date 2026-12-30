@@ -4,6 +4,18 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230v — zoom pulito e notte liscia
+
+Dal video e dalla foto di Matteo: durante pinch+movimento le sagome
+diventavano enormi/duplicate con etichette doppie, e la notte mostrava
+un triangolo blu su Arabia/India con linee tratteggiate poco chiare.
+Ora durante lo zoom animato sagome, meteo ed etichette svaniscono
+dolcemente e tornano nitidi a fine gesto (niente ridisegni a metà
+pinch, etichette aggiornate solo a zoom finito). La notte è un unico
+poligono liscio per fascia (niente ventaglio di triangoli separati e
+sovrapposizioni), senza linee tratteggiate: solo linea ambra
+alba/tramonto e velo blu sfumato.
+
 ## Build 20261230t — veicoli ancorati alla geografia
 
 Corretto lo slittamento di aerei e navi durante il trascinamento: i canvas

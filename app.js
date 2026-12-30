@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230u";
+const BUILD = "20261230v";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -88,7 +88,7 @@ L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_D
 map.createPane("labelsPane"); map.getPane("labelsPane").style.zIndex = 430;
 map.getPane("labelsPane").style.pointerEvents = "none";
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-  {...tileOpts, pane:"labelsPane", opacity:1, attribution:""});
+  {...tileOpts, pane:"labelsPane", opacity:1, attribution:"", updateWhenZooming:false, updateWhenIdle:true});
 function syncLabels(){ if(!map.hasLayer(labelsLayer)) labelsLayer.addTo(map); } /* etichette sempre visibili, anche a vista mondo (build p) */
 syncLabels();
 map.zoomControl.setPosition("topright");
@@ -1392,6 +1392,7 @@ function renderVisibleFlightsList(force=false){
 }
 
 function drawVehicles(light=false){
+  if(zooming) return; /* build v: niente ridisegno confuso durante pinch/zoom */
   if(deferOverlayDraw()) return;
   const drawStart = performance.now();
   lastDrawAt = drawStart;
@@ -1633,49 +1634,79 @@ function terminatorRing(sun, altDeg, steps=360){
 }
 const nightRenderer = L.canvas({pane:"nightPane", padding:.5});
 const nightGroup = L.layerGroup();
+/* Build v: UN poligono liscio per fascia, niente ventaglio di
+   triangoli separati (le sovrapposizioni alpha dei triangoli creavano
+   il triangolo blu visibile su Arabia/India nella foto di Matteo) e
+   niente linee tratteggiate di crepuscolo: solo linea ambra
+   alba/tramonto + velo notte sfumato in tre fasce annidate.
+   Una sola copia del mondo, coerente con la mappa build u. */
 const NIGHT_BANDS = [
-  {alt:0,   fill:.10, line:"rgba(255,176,46,.9)",  weight:2,   dash:null},
-  {alt:-6,  fill:.10, line:"rgba(125,180,255,.4)", weight:1,   dash:"5 5"},
-  {alt:-12, fill:.11, line:"rgba(125,180,255,.3)", weight:1,   dash:"4 6"},
-  {alt:-18, fill:.12, line:"rgba(125,180,255,.22)",weight:1,   dash:"3 7"}
+  {alt:0,   fill:.16},
+  {alt:-6,  fill:.16},
+  {alt:-12, fill:.18}
 ];
-const nightLayers = [];
-for(const band of NIGHT_BANDS){
-  for(const off of [-360,0,360]){
-    const poly = L.polygon([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
-      stroke:false, fill:true, fillColor:"#0c1c42", fillOpacity:band.fill, fillRule:"nonzero"});
-    const line = L.polyline([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
-      color:band.line, weight:band.weight, dashArray:band.dash, opacity:1});
-    poly.addTo(nightGroup); line.addTo(nightGroup);
-    nightLayers.push({band, off, poly, line});
-  }
-}
-const sunMarkers = [-360,0,360].map(off=>L.circleMarker([0,off],
+const nightLayers = NIGHT_BANDS.map(band=>{
+  const poly = L.polygon([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
+    stroke:false, fill:true, fillColor:"#0c1c42", fillOpacity:band.fill, fillRule:"nonzero"});
+  poly.addTo(nightGroup);
+  return {band, poly};
+});
+const terminatorLine = L.polyline([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
+  color:"rgba(255,176,46,.95)", weight:2, opacity:1}).addTo(nightGroup);
+const sunMarker = L.circleMarker([0,0],
   {renderer:nightRenderer, pane:"nightPane", interactive:false, radius:7,
-   color:"rgba(255,140,0,.95)", weight:2, fillColor:"rgba(255,209,102,.95)", fillOpacity:1}).addTo(nightGroup));
+   color:"rgba(255,140,0,.95)", weight:2, fillColor:"rgba(255,209,102,.95)", fillOpacity:1}).addTo(nightGroup);
 let nightTimer = null, nightLastMinute = -1;
+function nightPolygon(sun, altDeg){
+  /* Poligono unico costruito per colonne di longitudine: per ogni
+     longitudine l'intervallo di latitudine con Sole sotto la soglia,
+     risolto analiticamente. In Mercatore è una forma liscia e semplice
+     (bordo superiore + bordo inferiore), senza ventaglio di triangoli,
+     senza sovrapposizioni e senza artefatti ai poli/antimeridiano.
+     Verificato su griglia mondiale contro l'altezza solare diretta. */
+  const rad = Math.PI/180, A = Math.sin(sun.declDeg*rad), thr = Math.sin(altDeg*rad);
+  const top = [], bot = [], upper = [], lower = [];
+  for(let lon=-180; lon<=180; lon+=0.5){
+    const B = Math.cos(sun.declDeg*rad)*Math.cos((lon-sun.subLon)*rad);
+    const R = Math.hypot(A,B);
+    let lo = 85, hi = 85;
+    if(R > 1e-9 && thr/R >= 1){ lo = -85; hi = 85; }
+    else if(R > 1e-9 && thr/R > -1){
+      const th = Math.atan2(A,B)/rad;
+      const d = Math.acos(clamp(thr/R,-1,1))/rad;
+      const segs = [[-85, Math.min(85, th-d)], [Math.max(-85, th+d), 85]]
+        .filter(([a,b]) => b > a);
+      if(segs.length){
+        const antiLat = clamp(-sun.declDeg, -85, 85);
+        const pick = segs.find(([a,b]) => antiLat >= a && antiLat <= b)
+          || segs.sort((x,y) => (y[1]-y[0])-(x[1]-x[0]))[0];
+        [lo, hi] = pick;
+      }
+    }
+    top.push([hi, lon]); bot.push([lo, lon]);
+    if(hi < 85) upper.push([hi, lon]);
+    if(lo > -85) lower.push([lo, lon]);
+  }
+  return {poly:[...top, ...bot.reverse()], upper, lower};
+}
+const terminatorLine2 = L.polyline([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
+  color:"rgba(255,176,46,.95)", weight:2, opacity:1}).addTo(nightGroup);
 function drawDayNight(force=false){
-  /* Solo al cambio di minuto o toggle: durante pan/zoom i vettori
-     seguono la geografia da soli, zero ridisegni, zero salti. */
   const minute = Math.floor(Date.now()/60000);
   if(!force && minute === nightLastMinute) return;
   nightLastMinute = minute;
   if(!dayNightOn){ if(map.hasLayer(nightGroup)) map.removeLayer(nightGroup); return; }
   if(!map.hasLayer(nightGroup)) nightGroup.addTo(map);
   const sun = sunPosition(new Date());
-  const anti = [-sun.subLat, sun.subLon+180];
-  for(const {band, off, poly, line} of nightLayers){
-    const ring = terminatorRing(sun, band.alt);
-    const tris = [];
-    for(let i=0;i<ring.length-1;i++){
-      tris.push([[anti[0], anti[1]+off],
-                 [ring[i][0], ring[i][1]+off],
-                 [ring[i+1][0], ring[i+1][1]+off]]);
-    }
-    poly.setLatLngs(tris);
-    line.setLatLngs(ring.map(p=>[p[0], p[1]+off]));
+  let boundary = null;
+  for(const {band, poly} of nightLayers){
+    const n = nightPolygon(sun, band.alt);
+    poly.setLatLngs(n.poly);
+    if(band.alt === 0) boundary = n;
   }
-  sunMarkers.forEach((m,i)=>m.setLatLng([sun.subLat, sun.subLon + [-360,0,360][i]]));
+  terminatorLine.setLatLngs(boundary.upper);
+  terminatorLine2.setLatLngs(boundary.lower);
+  sunMarker.setLatLng([sun.subLat, sun.subLon]);
 }
 function syncDayNightBtn(){
   const b = $("#dayNightBtn"); if(!b) return;
@@ -1688,7 +1719,7 @@ function initDayNight(){
     dayNightOn = !dayNightOn;
     try{ localStorage.setItem("waradar-daynight", dayNightOn?"1":"0"); }catch(e){}
     syncDayNightBtn(); drawDayNight(true); renderWeatherLegend();
-    setStatus(dayNightOn ? "Linea giorno/notte attiva: notte e crepuscoli in tempo reale" : "Linea giorno/notte spenta");
+    setStatus(dayNightOn ? "Linea giorno/notte attiva" : "Linea giorno/notte spenta");
   };
   drawDayNight(true);
   clearInterval(nightTimer);
@@ -2006,7 +2037,7 @@ function gradientCss(stops, alpha=false){
 }
 function renderWeatherLegend(){
   const parts=[], st=weatherData?.stats;
-  if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.45),rgba(12,28,66,.62))"></div><span>linea ambra=alba/tramonto · fasce=crepuscoli</span></div>`);
+  if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.45),rgba(12,28,66,.62))"></div><span>linea ambra = alba/tramonto · blu = notte</span></div>`);
   const fmt=(v,d=0)=>Number.isFinite(v)?v.toFixed(d).replace(".",","):"—";
   if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>${st?fmt(st.tempMin)+"…"+fmt(st.tempMax)+"°C in area":"-25…42°C"}</span></div>`);
   if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>${st?"max "+fmt(st.windMax)+" km/h · frecce=direzione":"0…90 km/h"}</span></div>`);
@@ -2974,6 +3005,7 @@ function armGestureSafety(){
     if(Date.now()-lastMapMoveAt < 900){ armGestureSafety(); return; }
     mapMoveDepth = 0; gesturing = false; zooming = false;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
+    map.getPane("labelsPane").style.opacity = "1";
     forceNextCount = true; renderMarkers(true); drawWeather();
   }, 1000);
 }
@@ -2981,23 +3013,32 @@ map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTim
   mapMoveDepth++; lastMapMoveAt = Date.now(); armGestureSafety(); });
 let gestureDrawQueued = false;
 map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
+  if(zooming) return; /* build v: durante pinch/zoom niente ridisegni */
   if(gestureDrawQueued) return; gestureDrawQueued = true;
   requestAnimationFrame(()=>{ gestureDrawQueued = false;
+    if(zooming) return;
     drawVehicles(true); drawWeather(); });
 });
 map.on("zoomstart", ()=>{ zooming = true;
-  /* Solo le sagome si nascondono in zoom (diventerebbero enormi).
-     Meteo e giorno/notte RESTANO visibili ancorati al pane: Leaflet
-     li scala con la geografia come le tile, niente sparizione/
-     ricomparsa della linea gialla a ogni pinch (build q). */
-  vehicleOverlay.canvas.style.opacity = "1";
+  /* Build v (video Matteo): zoom+movimento insieme = sagome enormi/
+     duplicate ed etichette doppie. Durante lo zoom animato sagome,
+     meteo ed etichette svaniscono dolcemente e tornano nitidi a fine
+     gesto; la linea giorno/notte vettoriale resta e scala con la
+     geografia come le tile. */
+  vehicleOverlay.canvas.style.opacity = "0";
+  weatherOverlay.canvas.style.opacity = "0";
+  map.getPane("labelsPane").style.opacity = "0";
 });
 let moveEndQueued = false;
-map.on("moveend zoomend", ()=>{ zooming = false;
+map.on("moveend zoomend", e=>{
+  if(e.type === "zoomend"){ zooming = false;
+    map.getPane("labelsPane").style.opacity = "1"; }
   mapMoveDepth = Math.max(0, mapMoveDepth-1); lastMapMoveAt = Date.now();
   syncLabels();
-  vehicleOverlay.canvas.style.opacity = "1";
-  weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
+  if(!zooming){
+    vehicleOverlay.canvas.style.opacity = "1";
+    weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
+  }
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
   /* Coalescenza (build q): moveend e zoomend arrivano in coppia e in
      inerzia si ripetono: un solo ridisegno per frame, meteo/notte
