@@ -82,7 +82,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230n` (visibile nel pannello filtri; asset con query `?v=20261230n` per evitare cache vecchie).
+Build corrente: `20261230r` (visibile nel pannello filtri; asset con query `?v=20261230r` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -489,3 +489,15 @@ ridisegnavano tutto due volte in sincrono e la griglia notte faceva
 - Griglia notte analitica max 160x160 con canvas riusato invece di
   57.600 proiezioni: costo per ridisegno molto piu basso con
   migliaia di aerei a schermo.
+
+## Build 20261230r — barra stato e tasti modalità mai sovrapposti
+
+Screenshot Matteo: la riga stato su due righe ("Aggiornato ... ·
+caricamento copertura 1/56...") si sovrapponeva ai tasti
+Voli/Navi/Satelliti. Causa: topbar ad altezza variabile (nome account
++ stato due righe) ma barra modalità, azioni rapide e pannelli a top
+fisso. Ora app.js misura la topbar con ResizeObserver e imposta la
+variabile CSS --topbar-h; modalità, azioni, pannelli e indicatore
+inseguimento si posizionano sotto in base alla misura reale, a
+360-430px come su desktop. Stato limitato a due righe con spazio
+riservato (niente salti) e testo accorciato.

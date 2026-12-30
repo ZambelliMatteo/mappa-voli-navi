@@ -1,6 +1,17 @@
 "use strict";
-const BUILD = "20261230q";
+const BUILD = "20261230r";
 const $ = (s) => document.querySelector(s);
+/* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
+   azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
+   con stato su due righe e nome account. */
+function syncTopbarHeight(){
+  const t=document.querySelector(".topbar"); if(!t) return;
+  document.documentElement.style.setProperty("--topbar-h", Math.ceil(t.getBoundingClientRect().height)+"px");
+}
+syncTopbarHeight();
+if(window.ResizeObserver){ const _tb=document.querySelector(".topbar"); if(_tb) new ResizeObserver(syncTopbarHeight).observe(_tb); }
+window.addEventListener("resize", syncTopbarHeight);
+window.addEventListener("orientationchange", ()=>setTimeout(syncTopbarHeight,60));
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
@@ -846,7 +857,7 @@ function startCoverageQueue(missing, radius, militaryIds){
       }catch(e){ sourceFailed(route.label, e); }
     }
     if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 4000);
-    else if(gen === coverageGen) setStatus(`Aggiornato · in quest'area ${countInArea()} aerei · copertura completa`);
+    else if(gen === coverageGen) setStatus(`Aggiornato · ${countInArea()} aerei in area · copertura completa`);
   };
   coverageTimer = setTimeout(step, 4000);
 }
@@ -2929,7 +2940,7 @@ async function refresh(){
       else { emptyRetries = 0; armRefreshTimer(); }
     } else {
       emptyRetries = 0;
-      setStatus(`Aggiornato ${now} · in quest'area ${inArea} ${mode==="voli" ? "aerei" : "navi"}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
+      setStatus(`Aggiornato ${now} · ${inArea} ${mode==="voli" ? "aerei" : "navi"} in area` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · copertura ${coverageLoaded}/${coverageTotal}…` : ""));
     }
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen && !emptyRetries) armRefreshTimer(); }
@@ -3656,7 +3667,7 @@ async function refreshSatellites(){
   renderMarkers(true);
   const n = countInArea();
   setStatus(satellites.size
-    ? `Aggiornato ${new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"})} · in quest'area ${n} satelliti`
+    ? `Aggiornato ${new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"})} · ${n} satelliti in area`
     : "Satelliti non disponibili al momento: fonti orbitali non raggiungibili");
   if(!ok && !satellites.size) scheduleRefresh(15000);
   armRefreshTimer();
