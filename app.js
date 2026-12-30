@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230j";
+const BUILD = "20261230k";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -306,7 +306,10 @@ function applySettings(){
   for(const [img,ini] of [["#accountAvatar","#accountInitial"],["#settingsAvatar","#settingsInitial"]]){
     const i=$(img), n=$(ini); if(!i||!n) continue;
     if(settings.avatar){ i.src=settings.avatar; i.hidden=false; n.hidden=true; }
-    else { i.hidden=true; i.removeAttribute("src"); n.hidden=false; n.textContent=initial; }
+    else { i.hidden=true; i.removeAttribute("src"); n.hidden=false;
+      /* Barra superiore senza nome account: logo icona WAVRadar invece della lettera. */
+      if(ini==="#accountInitial" && !settings.name.trim()) n.innerHTML='<img class="brand-icon" src="icon-192.png" alt="">';
+      else n.textContent=initial; }
   }
   const nm=$("#accountName");
   nm.textContent=settings.name.trim(); nm.hidden=!settings.name.trim();

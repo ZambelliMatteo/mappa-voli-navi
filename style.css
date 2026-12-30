@@ -423,3 +423,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   .brand strong{font-size:13.5px}
   .filters-btn{padding:0 7px;gap:5px}
 }
+
+/* Build 20261230k: icona WAVRadar nel brand (avatar account la sostituisce se impostato) */
+.account-initial{overflow:hidden;padding:0}
+.brand-icon{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}

@@ -385,3 +385,17 @@ Nella scheda satellite, per stazioni e satelliti importanti già mappati a una v
   rinomina/elimina playlist resta sopra il suo pannello. Chiudendo la
   scheda per aprire un pannello, selezione/rotta/scia restano sulla
   mappa.
+
+## Build 20261230k — icona WAVRadar e schermata Home
+
+Icona ufficiale scelta da Matteo: satellite, aereo e nave frontali che
+esplodono dai tre settori del cerchio (Void viola, Air ambra, Water
+ciano). File nel repo: `icon-192.png`, `icon-512.png`,
+`apple-touch-icon.png` (180), `favicon-32.png`, `favicon-16.png`,
+`favicon.ico` e `manifest.webmanifest` (nome WAVRadar, display
+standalone, tema navy). Collegati in `index.html` con meta
+Apple/mobile-web-app: aggiungendo il sito alla schermata Home
+dell'iPhone (Condividi → Aggiungi a Home) compare l'icona WAVRadar e
+si apre a tutto schermo. L'icona è anche il logo nella barra
+superiore, sostituita dall'avatar account se impostato nelle
+Impostazioni.
