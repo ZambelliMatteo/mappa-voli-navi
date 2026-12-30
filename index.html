@@ -24,7 +24,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261230h">
+  <link rel="stylesheet" href="style.css?v=20261230i">
 </head>
 <body>
   <main id="app">
@@ -123,7 +123,7 @@
         <span class="group-icon ship"><svg class="ic " aria-hidden="true"><use href="#i-ship"></use></svg></span>
         <div id="shipFilters" class="chips"></div>
       </div>
-      <p class="famous-legend"><span class="famous-dot" aria-hidden="true"></span><strong>Personaggio famoso</strong>: sagoma oro con alone viola = mezzo associato a un personaggio pubblico secondo fonti pubbliche (lista curata, non completa; non significa che la persona sia a bordo).</p>
+      <p class="famous-legend" data-famous-legend><span class="famous-dot" aria-hidden="true"></span><strong>Personaggio famoso</strong>: sagoma oro con alone viola = aereo o nave associato a un personaggio pubblico secondo fonti pubbliche (lista curata, non completa; non significa che la persona sia a bordo).</p>
       <p class="limits">
         Modalità esclusiva: vedi o solo voli, o solo navi, o solo satelliti (le altre fonti non vengono caricate). Satelliti: elementi orbitali CelesTrak propagati nel browser, ISS verificata anche con wheretheiss.at.
         Voli: unione adsb.lol + adsb.fi tramite proxy CORS pubblici, più AvioADSB diretto da vicino;
@@ -144,7 +144,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230h · filtri mai azzerati da zoom o refresh</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230i · personaggio famoso solo per aerei e navi</p>
       </div>
     </section>
 
@@ -240,7 +240,7 @@
         <button id="plCreateBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"></use></svg>Crea</button></div>
         <p id="plCreateErr" class="pl-err" role="status"></p>
         <label class="set-check"><span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bell"></use></svg>Avvisi a pagina aperta (partenze, atterraggi, salpi)</span><input id="plNotify" type="checkbox" role="switch"></label>
-        <p class="famous-legend"><span class="famous-dot" aria-hidden="true"></span><strong>Personaggio famoso</strong>: sagoma oro con alone viola = mezzo associato a un personaggio pubblico secondo fonti pubbliche (lista curata, non completa; non significa che la persona sia a bordo).</p>
+        <p class="famous-legend" data-famous-legend><span class="famous-dot" aria-hidden="true"></span><strong>Personaggio famoso</strong>: sagoma oro con alone viola = aereo o nave associato a un personaggio pubblico secondo fonti pubbliche (lista curata, non completa; non significa che la persona sia a bordo).</p>
       <p class="limits">Le playlist restano nel browser di questo dispositivo. Gli avvisi funzionano solo mentre WAVRadar è aperto: a pagina chiusa servirebbe un server di notifiche push.</p>
         <div id="plList"></div>
       </div>
@@ -291,6 +291,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261230h"></script>
+  <script defer src="app.js?v=20261230i"></script>
 </body>
 </html>

@@ -8,6 +8,14 @@ Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e met
 
 Bug segnalato da Matteo: con filtri impostati, zoomando/allargando il sito si aggiornava e azzerava i filtri. Causa: il watchdog di auto-recupero (build a) e il refresh chiamavano `resetFilters` quando nell'area visibile c'erano mezzi ma nessuno delle categorie selezionate (tipico dopo uno zoom in un'area diversa). Ora i filtri utente non vengono **mai** azzerati in automatico: watchdog e refresh al massimo avvisano nello stato ("Nessun mezzo visibile coi filtri attivi… apri Filtri per cambiarli"); l'unico azzeramento è il pulsante esplicito "Azzera filtri". I filtri sono inoltre persistenti per modalità in `localStorage` (`waradar-filters-v1`, salvate le categorie nascoste, così categorie nuove future nascono visibili senza perdere le scelte).
 
+## Build 20261230i — personaggio famoso solo per aerei e navi
+
+Su richiesta di Matteo, in modalità Satelliti non compare più alcuna
+indicazione "personaggio famoso": la legenda in Filtri (e nel pannello
+Playlist) è nascosta quando la modalità attiva è Satelliti e resta visibile
+solo in Voli e Navi. Scheda e sagome dei satelliti non hanno mai avuto
+indicazioni famoso (la lista curata riguarda solo jet e yacht).
+
 ## Funzioni
 
 - Mappa mondiale scura Leaflet + tile Esri World Dark Gray (dati OpenStreetMap), etichette solo da zoom 4 in su.
@@ -35,7 +43,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230c` (visibile nel pannello filtri; asset con query `?v=20261230c` per evitare cache vecchie).
+Build corrente: `20261230i` (visibile nel pannello filtri; asset con query `?v=20261230i` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -358,8 +366,8 @@ Nella scheda satellite, per stazioni e satelliti importanti già mappati a una v
   IMO: Koru/Bezos, Azzam, Eclipse/Solaris/Luna/Abramovich, Dilbar/Usmanov,
   Launchpad/Zuckerberg, Rising Sun/Geffen, Octopus/Paul Allen,
   Christina O/Onassis, Nord/Mordashov). Sulla mappa sagoma **oro con alone
-  viola**, legenda "Personaggio famoso" in Filtri e riga "Associato a" in
-  scheda. Limite onesto: lista non completa, proprietà/uso possono
+  viola**, legenda "Personaggio famoso" in Filtri (solo modalità Voli/Navi,
+  dalla build i) e riga "Associato a" in scheda aereo/nave. Limite onesto: lista non completa, proprietà/uso possono
   cambiare, alcuni bloccano il tracciamento e l'associazione non significa
   che la persona sia a bordo. Nessun dato privato: solo personaggi
   pubblici e mezzi già tracciati pubblicamente.

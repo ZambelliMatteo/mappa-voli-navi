@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230h";
+const BUILD = "20261230i";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1614,6 +1614,10 @@ function setMode(next, refreshNow=true){
   $("#flightGroup").hidden = mode !== "voli";
   $("#shipGroup").hidden = mode !== "navi";
   $("#satGroup").hidden = mode !== "satelliti";
+  /* Build i: "personaggio famoso" solo per aerei e navi, mai satelliti:
+     legenda nascosta in modalità Satelliti (Filtri e Playlist). Scheda e
+     sagome satellite non hanno mai avuto indicazioni famoso. */
+  document.querySelectorAll("[data-famous-legend]").forEach(el=>{ el.hidden = mode === "satelliti"; });
   $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : mode==="navi" ? "Cerca MSC o MMSI…" : "Cerca ISS o NOAA…";
   $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers(); trailLayer.clearLayers();
   if(mode==="satelliti") startSatellites(); else stopSatellites();
