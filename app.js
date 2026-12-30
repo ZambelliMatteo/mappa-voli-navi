@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230r";
+const BUILD = "20261230s";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -107,7 +107,6 @@ function makeOverlay(paneName){
   return {canvas, ctx:canvas.getContext("2d")};
 }
 const weatherOverlay = makeOverlay("weatherPane");
-const nightOverlay = makeOverlay("nightPane");
 const vehicleOverlay = makeOverlay("vehiclePane");
 /* DPR: meteo a 1x (zone sfumate: la retina è solo spreco di pixel da
    riempire), mezzi 1.25 su telefono / 1.5 desktop. Prima entrambi 1.5:
@@ -116,13 +115,12 @@ const vehicleOverlay = makeOverlay("vehiclePane");
    "fa fatica se attivo contemporaneamente meteo pioggia vento"). */
 const DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.5);
 weatherOverlay.dpr = 1;
-nightOverlay.dpr = 1;
 vehicleOverlay.dpr = DPR;
 /* Build q (anti "foglia"): il canvas notte e piu grande dello schermo
    (margine 30% per lato) e ancorato alla GEOGRAFIA: durante pan/zoom
    trasla/scala gratis col pane Leaflet insieme a tile e linea, senza
    ridisegni e senza restare incollato allo schermo. */
-weatherOverlay.pad = 0; vehicleOverlay.pad = 0; nightOverlay.pad = 0.3;
+weatherOverlay.pad = 0; vehicleOverlay.pad = 0;
 function sizeOverlays(){
   /* SOLO misura, mai posizione (build q): prima ogni disegno (mezzi,
      meteo o notte) riposizionava TUTTI i canvas all'angolo schermo
@@ -133,7 +131,7 @@ function sizeOverlays(){
      negli altri momenti il pane Leaflet lo muove con la geografia. */
   const size = map.getSize();
   if(!size.x || !size.y) return;
-  for(const o of [weatherOverlay, nightOverlay, vehicleOverlay]){
+  for(const o of [weatherOverlay, vehicleOverlay]){
     const cssW = Math.round(size.x * (1 + 2*(o.pad||0)));
     const cssH = Math.round(size.y * (1 + 2*(o.pad||0)));
     const w = Math.round(cssW * o.dpr), h = Math.round(cssH * o.dpr);
@@ -153,7 +151,7 @@ function anchorOverlay(o){
   o.anchored = true;
 }
 sizeOverlays();
-for(const o of [weatherOverlay, nightOverlay, vehicleOverlay]) anchorOverlay(o);
+for(const o of [weatherOverlay, vehicleOverlay]) anchorOverlay(o);
 
 const flightCats = {
   linea:{label:"Di linea", color:"#ffb02e"},
@@ -1528,16 +1526,21 @@ function updateCounts(exactCount, catCounts){
 }
 
 
-/* ---------- Linea giorno/notte (terminatore solare, build o) ----------
-   Posizione del Sole con algoritmo NOAA (precisione ~0,01°):
-   declinazione, ascensione retta e tempo siderale -> punto subsolare.
-   Altezza del Sole in ogni punto: sin(h)=sinφ·sinδ+cosφ·cosδ·cosH.
-   Bande: giorno h>0 trasparente; crepuscolo civile 0/-6°, nautico
-   -6/-12°, astronomico -12/-18°, notte piena sotto -18°, con
-   transizione morbida. Disegno su canvas piccolo (max 240 px lato)
-   ingrandito con smoothing: costo trascurabile, aggiornato ogni
-   minuto e a fine gesto. Linea alba/tramonto (h=0) più evidente,
-   linee crepuscolari tenui. Etichette (430) restano sopra la notte. */
+/* ---------- Linea giorno/notte (terminatore solare, build s) ----------
+   RIFATTO in coordinate GEOGRAFICHE (video Matteo vista mondo: la
+   linea a onda si spostava rispetto ai continenti durante il pan,
+   Sole e copie mondo disallineati). Causa: canvas ancorato allo
+   schermo/pane, ridisegnato a fine gesto con copia mondo scelta dal
+   centro vista: durante pan e worldCopyJump la geografia sotto
+   cambiava copia e il disegno restava indietro.
+   Ora: poligoni vettoriali Leaflet veri, in lat/lon, replicati sulle
+   tre copie del mondo (-360/0/+360). Leaflet li proietta come le
+   tile: linea, velo notte e Sole sono FISSI rispetto ai continenti
+   durante pan/zoom, senza ridisegni a fine gesto (solo al minuto).
+   Regione notte (altezza Sole < soglia) = ventaglio di triangoli
+   dall'antipode del punto subsolare al cerchio di altezza costante:
+   esatto anche ai poli e all'antimeridiano, niente casi speciali.
+   Soglie 0/-6/-12/-18 sovrapposte = crepuscoli che si scuriscono. */
 let dayNightOn = true;
 try{ dayNightOn = localStorage.getItem("waradar-daynight") !== "0"; }catch(e){}
 function sunPosition(date){
@@ -1558,7 +1561,7 @@ function sunPosition(date){
   const decl = Math.asin(Math.sin(eps)*Math.sin(lambda));
   const ra = Math.atan2(Math.cos(eps)*Math.sin(lambda), Math.cos(lambda))/rad;
   const gmst = ((280.46061837 + 360.98564736629*(jd-2451545) + 0.000387933*T*T) % 360 + 360) % 360;
-  let subLon = -(((gmst - ra) % 360) + 540) % 360 + 180; /* longitudine subsolare */
+  let subLon = -(((gmst - ra) % 360) + 540) % 360 + 180;
   if(subLon > 180) subLon -= 360;
   return {declDeg: decl/rad, subLat: decl/rad, subLon};
 }
@@ -1568,117 +1571,80 @@ function sunAltitudeDeg(lat, lon, sun){
           + Math.cos(lat*rad)*Math.cos(sun.declDeg*rad)*Math.cos((lon-sun.subLon)*rad);
   return Math.asin(clamp(s,-1,1))/rad;
 }
-function nightAlpha(altDeg){
-  /* Build p: giorno completamente chiaro (alpha 0 finche il Sole e
-     sopra l'orizzonte), notte solo velo blu semitrasparente con
-     alpha max 105/255 = 0,41. Crepuscoli sfumati dolci e continui,
-     senza salti: 0 -> 26 civile -> 52 nautico -> 82 astronomico. */
-  if(altDeg >= 0) return 0;
-  if(altDeg >= -6) return (-altDeg)/6*26;              /* civile */
-  if(altDeg >= -12) return 26 + (-6-altDeg)/6*26;      /* nautico */
-  if(altDeg >= -18) return 52 + (-12-altDeg)/6*30;     /* astronomico */
-  if(altDeg >= -24) return 82 + (-18-altDeg)/6*23;     /* verso notte piena */
-  return 105;                                          /* notte: velo leggero */
-}
-let nightTimer = null, nightSmall = null, nightLastKey = "";
-function drawDayNight(force=false){
-  sizeOverlays();
-  const {ctx} = nightOverlay, size = map.getSize();
-  nightOverlay.canvas.style.opacity = dayNightOn ? "1" : "0";
-  if(size.x < 10) return;
-  const padX = Math.round(size.x*nightOverlay.pad), padY = Math.round(size.y*nightOverlay.pad);
-  const fullW = size.x + 2*padX, fullH = size.y + 2*padY;
-  if(!dayNightOn){
-    anchorOverlay(nightOverlay);
-    ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,fullW,fullH);
-    nightLastKey = "";
-    return;
-  }
-  /* Dedupe (build q): moveend+zoomend arrivano in coppia e il timer
-     al minuto puo cadere sullo stesso frame: stessa vista+minuto =
-     nessun ridisegno. Il canvas ancorato segue gia la mappa. */
-  const c0 = map.getCenter();
-  const key = [Math.round(c0.lat*200), Math.round(c0.lng*200), map.getZoom(),
-               size.x, size.y, Math.floor(Date.now()/60000)].join("|");
-  if(!force && key === nightLastKey && nightOverlay.anchored) return;
-  nightLastKey = key;
-  anchorOverlay(nightOverlay);
-  ctx.setTransform(1,0,0,1,padX,padY); /* origine = angolo schermo */
-  ctx.clearRect(-padX,-padY,fullW,fullH);
-  const sun = sunPosition(new Date());
-  /* Griglia analitica (build q): longitudine lineare in x, latitudine
-     Mercatore inversa per riga. Prima 240x240 containerPointToLatLng
-     con allocazioni a ogni ridisegno: decine di ms sul telefono,
-     il lag a fine gesto con migliaia di aerei. Ora max 160x160 e
-     canvas piccolo riusato. */
-  const W = Math.min(160, Math.max(80, Math.round(fullW/4)));
-  const H = Math.min(160, Math.max(80, Math.round(fullH/4)));
-  if(!nightSmall) nightSmall = document.createElement("canvas");
-  if(nightSmall.width !== W || nightSmall.height !== H){ nightSmall.width = W; nightSmall.height = H; }
-  const sctx = nightSmall.getContext("2d"), img = sctx.createImageData(W,H);
-  const zoom = map.getZoom(), ws = 256*Math.pow(2,zoom);
-  const worldTL = map.project(map.containerPointToLatLng([-padX,-padY]), zoom);
+/* Cerchio dei punti con altezza Sole = altDeg, in lat/lon con
+   longitudine "srotolata" continua vicino all'antipode (niente salti
+   di 360 dentro il poligono). */
+function terminatorRing(sun, altDeg, steps=360){
   const rad = Math.PI/180;
-  const sinDecl = Math.sin(sun.declDeg*rad), cosDecl = Math.cos(sun.declDeg*rad);
-  const colCos = new Float64Array(W);
-  for(let i=0;i<W;i++){
-    const px = worldTL.x + (i+.5)/W*fullW;
-    const lng = px/ws*360 - 180;
-    colCos[i] = Math.cos((lng - sun.subLon)*rad);
-  }
-  for(let j=0;j<H;j++){
-    const py = worldTL.y + (j+.5)/H*fullH;
-    const lat = clamp(Math.atan(Math.sinh(Math.PI*(1 - 2*py/ws)))/rad, -89, 89);
-    const sinLat = Math.sin(lat*rad), cosLat = Math.cos(lat*rad);
-    for(let i=0;i<W;i++){
-      const sinAlt = sinLat*sinDecl + cosLat*cosDecl*colCos[i];
-      if(sinAlt >= 0) continue;
-      const a = nightAlpha(Math.asin(clamp(sinAlt,-1,1))/rad);
-      if(a <= 0) continue;
-      const idx = (j*W+i)*4;
-      img.data[idx]=12; img.data[idx+1]=28; img.data[idx+2]=66; img.data[idx+3]=a;
-    }
-  }
-  sctx.putImageData(img,0,0);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(nightSmall, -padX, -padY, fullW, fullH);
-  /* Linee h=0/-6/-12/-18: cerchi di altezza costante attorno al
-     punto subsolare, proiettati e spezzati ai salti di schermo. */
   const sv = [Math.cos(sun.subLat*rad)*Math.cos(sun.subLon*rad),
               Math.cos(sun.subLat*rad)*Math.sin(sun.subLon*rad), Math.sin(sun.subLat*rad)];
   const up = Math.abs(sv[2]) > .9 ? [1,0,0] : [0,0,1];
   let u = [up[1]*sv[2]-up[2]*sv[1], up[2]*sv[0]-up[0]*sv[2], up[0]*sv[1]-up[1]*sv[0]];
   const ul = Math.hypot(...u); u = u.map(v=>v/ul);
   const v = [sv[1]*u[2]-sv[2]*u[1], sv[2]*u[0]-sv[0]*u[2], sv[0]*u[1]-sv[1]*u[0]];
-  for(const [alt, style, width, dash] of [
-      [0,"rgba(255,176,46,.85)",1.8,[]], [-6,"rgba(125,180,255,.35)",1,[5,5]],
-      [-12,"rgba(125,180,255,.25)",1,[4,6]], [-18,"rgba(125,180,255,.18)",1,[3,7]]]){
-    ctx.save(); ctx.strokeStyle = style; ctx.lineWidth = width; ctx.setLineDash(dash);
-    ctx.beginPath();
-    let prev = null;
-    const ca = Math.cos(alt*rad), sa = Math.sin(alt*rad);
-    for(let k=0;k<=144;k++){
-      const t = k/144*2*Math.PI;
-      const p = [0,1,2].map(i=>sv[i]*sa + (u[i]*Math.cos(t)+v[i]*Math.sin(t))*ca);
-      const lat = Math.asin(clamp(p[2],-1,1))/rad, lon = Math.atan2(p[1],p[0])/rad;
-      /* Copia del mondo coerente col centro vista. */
-      const lon2 = lon + 360*Math.round((c0.lng-lon)/360);
-      const pt = map.latLngToContainerPoint([lat, lon2]);
-      if(prev && Math.hypot(pt.x-prev.x, pt.y-prev.y) < size.x*.6) ctx.lineTo(pt.x, pt.y);
-      else ctx.moveTo(pt.x, pt.y);
-      prev = pt;
+  const ca = Math.cos(altDeg*rad), sa = Math.sin(altDeg*rad);
+  const antiLon = sun.subLon + 180;
+  const pts = [];
+  for(let k=0;k<=steps;k++){
+    const t = k/steps*2*Math.PI;
+    const p = [0,1,2].map(i=>sv[i]*sa + (u[i]*Math.cos(t)+v[i]*Math.sin(t))*ca);
+    const lat = clamp(Math.asin(clamp(p[2],-1,1))/rad, -85, 85);
+    let lon = Math.atan2(p[1],p[0])/rad;
+    lon += 360*Math.round((antiLon-lon)/360); /* copia vicino all'antipode */
+    if(pts.length){
+      const prev = pts[pts.length-1][1];
+      while(lon-prev > 180) lon -= 360;
+      while(lon-prev < -180) lon += 360;
     }
-    ctx.stroke(); ctx.restore();
+    pts.push([lat, lon]);
   }
-  /* Sole: piccolo marcatore nel punto subsolare se in vista. */
-  const sp = map.latLngToContainerPoint([sun.subLat, sun.subLon + 360*Math.round((c0.lng-sun.subLon)/360)]);
-  if(sp.x>-20 && sp.y>-20 && sp.x<size.x+20 && sp.y<size.y+20){
-    ctx.save();
-    ctx.beginPath(); ctx.arc(sp.x,sp.y,7,0,7);
-    ctx.fillStyle="rgba(255,209,102,.95)"; ctx.fill();
-    ctx.strokeStyle="rgba(255,140,0,.9)"; ctx.lineWidth=2; ctx.stroke();
-    ctx.restore();
+  return pts;
+}
+const nightRenderer = L.canvas({pane:"nightPane", padding:.5});
+const nightGroup = L.layerGroup();
+const NIGHT_BANDS = [
+  {alt:0,   fill:.10, line:"rgba(255,176,46,.9)",  weight:2,   dash:null},
+  {alt:-6,  fill:.10, line:"rgba(125,180,255,.4)", weight:1,   dash:"5 5"},
+  {alt:-12, fill:.11, line:"rgba(125,180,255,.3)", weight:1,   dash:"4 6"},
+  {alt:-18, fill:.12, line:"rgba(125,180,255,.22)",weight:1,   dash:"3 7"}
+];
+const nightLayers = [];
+for(const band of NIGHT_BANDS){
+  for(const off of [-360,0,360]){
+    const poly = L.polygon([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
+      stroke:false, fill:true, fillColor:"#0c1c42", fillOpacity:band.fill, fillRule:"nonzero"});
+    const line = L.polyline([], {renderer:nightRenderer, pane:"nightPane", interactive:false,
+      color:band.line, weight:band.weight, dashArray:band.dash, opacity:1});
+    poly.addTo(nightGroup); line.addTo(nightGroup);
+    nightLayers.push({band, off, poly, line});
   }
+}
+const sunMarkers = [-360,0,360].map(off=>L.circleMarker([0,off],
+  {renderer:nightRenderer, pane:"nightPane", interactive:false, radius:7,
+   color:"rgba(255,140,0,.95)", weight:2, fillColor:"rgba(255,209,102,.95)", fillOpacity:1}).addTo(nightGroup));
+let nightTimer = null, nightLastMinute = -1;
+function drawDayNight(force=false){
+  /* Solo al cambio di minuto o toggle: durante pan/zoom i vettori
+     seguono la geografia da soli, zero ridisegni, zero salti. */
+  const minute = Math.floor(Date.now()/60000);
+  if(!force && minute === nightLastMinute) return;
+  nightLastMinute = minute;
+  if(!dayNightOn){ if(map.hasLayer(nightGroup)) map.removeLayer(nightGroup); return; }
+  if(!map.hasLayer(nightGroup)) nightGroup.addTo(map);
+  const sun = sunPosition(new Date());
+  const anti = [-sun.subLat, sun.subLon+180];
+  for(const {band, off, poly, line} of nightLayers){
+    const ring = terminatorRing(sun, band.alt);
+    const tris = [];
+    for(let i=0;i<ring.length-1;i++){
+      tris.push([[anti[0], anti[1]+off],
+                 [ring[i][0], ring[i][1]+off],
+                 [ring[i+1][0], ring[i+1][1]+off]]);
+    }
+    poly.setLatLngs(tris);
+    line.setLatLngs(ring.map(p=>[p[0], p[1]+off]));
+  }
+  sunMarkers.forEach((m,i)=>m.setLatLng([sun.subLat, sun.subLon + [-360,0,360][i]]));
 }
 function syncDayNightBtn(){
   const b = $("#dayNightBtn"); if(!b) return;
@@ -1695,8 +1661,7 @@ function initDayNight(){
   };
   drawDayNight(true);
   clearInterval(nightTimer);
-  /* Al minuto, mai durante un gesto: il ridisegno aspetta moveend. */
-  nightTimer = setInterval(()=>{ if(dayNightOn && !document.hidden && !gesturing) drawDayNight(); }, 60000);
+  nightTimer = setInterval(()=>{ if(dayNightOn && !document.hidden) drawDayNight(); }, 30000);
 }
 
 /* ---------- Insegui il mezzo (build o, velo alleggerito build p) ----------
@@ -2968,7 +2933,6 @@ map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTim
      2,5 s sblocca contatore e canvas invece di restare congelati. */
   gestureEndTimer = setTimeout(()=>{ gesturing = false; zooming = false;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
-    nightOverlay.canvas.style.opacity = dayNightOn ? "1" : "0";
     forceNextCount = true; renderMarkers(true); }, 2500); });
 map.on("zoomstart", ()=>{ zooming = true;
   /* Solo le sagome si nascondono in zoom (diventerebbero enormi).

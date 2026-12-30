@@ -4,6 +4,10 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230s — linea giorno/notte geografica
+
+Terminatore rifatto in coordinate geografiche: poligoni vettoriali Leaflet (ventaglio dall'antipode del punto subsolare ai cerchi di altezza Sole 0/-6/-12/-18°) replicati sulle tre copie del mondo (-360/0/+360), più marcatore Sole sulle tre copie. Linea ambra, velo notte e Sole restano fissi rispetto ai continenti durante pan/zoom, senza ridisegni a fine gesto (aggiornamento solo al minuto). Prima era un canvas ancorato allo schermo: nel video a vista mondo la linea si spostava rispetto alla geografia e le copie mondo erano disallineate.
+
 ## Build 20261230n — mappa leggibile sotto il meteo
 
 Etichette di città/paesi e confini (Esri Reference) stanno in un pane sopra l'overlay meteo e sotto le sagome dei mezzi, con luminosità/contrasto rinforzati: la mappa resta visibile anche con Temperatura attiva. Opacità meteo ridotta e bilanciata per layer (temperatura, vento, pioggia/neve meno lattiginosi) e slider "Opacità meteo" in Impostazioni → Mappa, salvato nel browser.
@@ -82,7 +86,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230r` (visibile nel pannello filtri; asset con query `?v=20261230r` per evitare cache vecchie).
+Build corrente: `20261230s` (visibile nel pannello filtri; asset con query `?v=20261230s` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
