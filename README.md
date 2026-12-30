@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229y` (visibile nel pannello filtri; asset con query `?v=20261229y` per evitare cache vecchie).
+Build corrente: `20261229z` (visibile nel pannello filtri; asset con query `?v=20261229z` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -197,3 +197,31 @@ Verifiche dal vivo 2026-12-29 con `Origin: https://zambellimatteo.github.io`:
 - Navi: costiere/portuali; pieno oceano scoperto (AIS satellitare a
   pagamento). Lagos 0 anche per le navi nelle fonti gratuite.
 - Satelliti: gruppi principali, non decine di migliaia di oggetti.
+
+## Build 20261229z — regressione caricamento mattina 2026-12-30
+
+Screenshot Matteo 07:49: Italia centrale, contatore 0, nessun aereo.
+Evidenza dal vivo stessa mattina (Origin GitHub Pages, centro Roma
+41.9/12.5 raggio 250 nm): adsb.lol via entrambi i proxy **429**,
+adsb.fi via entrambi i proxy **200 in ~1,0 s con 134-135 aerei**,
+AvioADSB 429 (limite anonimo), Open Waters 200 in 1,4 s, facha 200.
+Quindi i dati esistevano: il problema era il percorso di caricamento
+sotto rate-limit parziale.
+
+- Voli: l'unione multi-fonte non blocca più. Le due rotte primarie
+  partono insieme e appena una risponde si prosegue dopo una breve
+  grazia; la seconda e i fallback (ora in parallelo tra loro, non in
+  serie) continuano in background e si fondono quando arrivano.
+  Timeout rotta 7→5 s. Prima: attesa di entrambe + fallback seriali,
+  fino a ~14 s di blocco del centro prioritario.
+- Cache: un hit cache non salta più le richieste fresche (prima un
+  hit vecchio/vuoto poteva lasciare l'area senza rete).
+- Navi: fonti in parallelo con disegno a ogni risposta/box, invece
+  di aspettare tutti i box Open Waters e poi facha in serie.
+- Cooldown 429: primo colpo 45 s (prima 120 s), raddoppio solo a
+  ripetizione, tetto 5 min. Retry area vuota con backoff
+  8/16/32/60 s invece di martellare ogni 5 s prolungando il limite.
+- Stato onesto: se l'area è vuota e le fonti sono al limite, la barra
+  dice "Fonti voli/navi al limite di richieste · riprovo tra N s"
+  invece di uno 0 muto. Contatore forzato a fine refresh e sblocco
+  di sicurezza se un gesto non chiude pulito.

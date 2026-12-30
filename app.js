@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261229x";
+const BUILD = "20261229z";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -505,27 +505,44 @@ async function loadFlights(signal){
      cade, fallback sull'altro proxy; AvioADSB terza fonte da vicino. */
   const fetchPriority = async ([lat,lon]) => {
     const hit = cachedData(lat,lon);
-    if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); }
+    /* Cache a schermo subito, ma NON sostituisce la rete: prima un hit
+       (anche vecchio/vuoto) saltava del tutto le richieste fresche. */
+    if(hit){ loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); }
     const proxyRoutes = routes.filter(r=>!r.quota);
     const primary = [proxyRoutes[0], proxyRoutes[3]]; /* lol/link + fi/site */
     const fallback = [proxyRoutes[1], proxyRoutes[2]];
-    let got = hit ? 1 : 0;
+    let got = 0;
     const tryRoute = async route => {
-      const data = await fetchJson(route.url(lat,lon), 7000, signal, 180000);
+      const data = await fetchJson(route.url(lat,lon), 5000, signal, 180000);
       sourceOk(route.label); got++; ok++;
       loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
-      merge(data, route.label);
+      merge(data, route.label); /* render appena QUESTA fonte risponde */
     };
-    if(!hit){
-      const res = await Promise.allSettled(primary.map(tryRoute));
+    const guarded = route => tryRoute(route).catch(e=>{
+      if(signal.aborted) throw e; errors++; sourceFailed(route.label, e);
+    });
+    /* Unione senza blocco (build z): le primarie partono insieme; appena
+       una risponde si prosegue dopo una breve grazia per la seconda,
+       che continua in background e si fonde quando arriva. Prima si
+       aspettava allSettled + fallback IN SERIE: con una rotta lenta e
+       l'altra in 429 il centro prioritario bloccava tutto fino a ~14 s
+       e i centri restanti partivano tardi (screenshot 2026-12-30 07:49,
+       contatore 0 sull'Italia). I fallback partono in parallelo tra loro
+       solo se le primarie non hanno dato due fonti. */
+    const primaryJobs = primary.map(guarded);
+    const firstOk = Promise.race(primaryJobs.map(p=>p.then(()=>got>0)));
+    await Promise.race([
+      Promise.allSettled(primaryJobs),
+      firstOk.then(async okFirst=>{ if(okFirst) await sleep(1200); })
+    ]);
+    if(signal.aborted) throw new Error("abort");
+    if(got < 2){
+      const fbJobs = fallback.map(guarded);
+      await Promise.race([
+        Promise.allSettled(fbJobs),
+        Promise.race(fbJobs.map(p=>p.then(()=>got>0))).then(async any=>{ if(any) await sleep(800); })
+      ]);
       if(signal.aborted) throw new Error("abort");
-      res.forEach((r,i)=>{ if(r.status==="rejected"){ errors++; sourceFailed(primary[i].label, r.reason); } });
-      if(got < 2){
-        for(const route of fallback){
-          if(got >= 2) break;
-          try{ await tryRoute(route); }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
-        }
-      }
     }
     /* AvioADSB: solo da vicino (raggio anonimo max 100 nm), throttle
        12 s, in parallelo senza bloccare: aggiunge chi manca alle altre. */
@@ -649,8 +666,11 @@ const sourceCooldown = new Map();
 function sourceReady(name){ return Date.now() >= (sourceCooldown.get(name)?.until || 0); }
 function sourceFailed(name, err){
   if(err && err.status === 429){
-    const prev = sourceCooldown.get(name)?.wait || 60000;
-    const wait = Math.min(prev*2, 600000);
+    /* Primo 429: 45 s (prima 120 s al primo colpo: una mattina di
+       rate-limit lasciava le fonti mute troppo a lungo). Raddoppia
+       solo se il 429 si ripete, tetto 5 min. */
+    const prev = sourceCooldown.get(name)?.wait;
+    const wait = prev ? Math.min(prev*2, 300000) : 45000;
     sourceCooldown.set(name, {until: Date.now()+wait, wait});
   }
 }
@@ -684,44 +704,48 @@ async function loadShips(signal){
   } else {
     boxes = [[c.lat-3,c.lng-4,c.lat+3,c.lng+4]];
   }
-  if(sourceReady("openwaters")){
+  /* Fonti navi IN PARALLELO con render per risposta (build z): prima
+     Open Waters (fino a 10 box in batch, 9 s l'uno) doveva finire
+     tutto prima del primo disegno, poi partiva facha: con una fonte
+     lenta le navi restavano invisibili decine di secondi. */
+  const shipSources = [];
+  if(sourceReady("openwaters")) shipSources.push((async ()=>{
     const jobs = boxes.map(box => async () => {
       try{
-        const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,9000,signal,180000);
+        const data=await fetchJson(`https://ais.openwaters.io/v1/vessels?bbox=${box.map(v=>v.toFixed(2)).join(",")}&kind=vessel&max_age=2h`,7000,signal,180000);
         ok++; sourceOk("openwaters");
         for(const f of data.features||[]){
           const p=f.properties||{}, coords=f.geometry?.coordinates||[];
           addShip(found,{mmsi:p.mmsi||f.id,name:p.name,type:p.type,lat:coords[1],lon:coords[0],
             sog:p.sog,cog:p.cog,heading:p.heading,destination:p.destination,eta:p.eta,source:"Open Waters AIS",positionAt:p.position_at});
         }
+        for(const [id,x] of found) ships.set(id,x);
+        renderMarkers(); /* ogni box a schermo appena arriva */
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("openwaters", e); }
     });
     await inBatches(jobs, 3, signal);
-    for(const [id,x] of found) ships.set(id,x);
-    renderMarkers(); /* navi visibili subito, senza aspettare le altre fonti */
-  }
+  })());
   /* facha.dev (raggio 30 km, CORS verificato) sui porti visibili:
      gira sempre a zoom largo come copertura parallela, così se Open
      Waters è in rate-limit le navi compaiono lo stesso. Cache 2 min. */
-  if(!signal.aborted && sourceReady("facha")){
+  if(sourceReady("facha")) shipSources.push((async ()=>{
     const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,6));
     const jobs = fachaPorts.map(([lat,lon]) => async () => {
       try{
-        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,8000,signal,120000);
+        const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,6000,signal,120000);
         ok++; sourceOk("facha");
         for(const s of Array.isArray(data)?data:[]){
           addShip(found,{mmsi:s.mmsi,name:s.name,type:s.type,vesselType:s.vesselType,lat:s.latitude,lon:s.longitude,
             sog:s.speedOverGround,cog:s.courseOverGround,heading:s.heading,destination:s.destination,
             imo:s.imoNumber,callSign:s.callSign,eta:s.eta,source:"facha.dev AIS",positionAt:s.timestamp});
         }
+        for(const [id,x] of found) ships.set(id,x);
+        renderMarkers();
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("facha", e); }
     });
-    if(jobs.length){ await inBatches(jobs, 3, signal);
-      for(const [id,x] of found) ships.set(id,x);
-      renderMarkers();
-    }
-  }
-  if(z>=4 && b.intersects(L.latLngBounds([54,10],[66,31])) && !signal.aborted && sourceReady("digitraffic")){
+    if(jobs.length) await inBatches(jobs, 3, signal);
+  })());
+  if(z>=4 && b.intersects(L.latLngBounds([54,10],[66,31])) && sourceReady("digitraffic")) shipSources.push((async ()=>{
     try{
       const [loc,meta]=await Promise.all([
         fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,120000),
@@ -733,14 +757,16 @@ async function loadShips(signal){
         addShip(found,{mmsi:p.mmsi,name:m.name,type:m.shipType,lat:coords[1],lon:coords[0],sog:p.sog,cog:p.cog,
           heading:p.heading,destination:m.destination,eta:m.eta,imo:m.imo,callSign:m.callSign,source:"Digitraffic AIS"});
       }
+      for(const [id,x] of found) ships.set(id,x);
+      renderMarkers();
     }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("digitraffic", e); }
-  }
+  })());
   /* Kystverket (Norvegia, build y): AIS ufficiale gratuito, CORS *,
      verificato dal vivo 2026-12-29: 200, ~3.100 navi, 2,6 MB.
      Solo quando la Norvegia è in vista e da zoom 4, cache 5 min:
      il peso non deve gravare sulle altre viste. Geometria LineString
      (scia breve): posizione = ultimo punto. */
-  if(z>=4 && b.intersects(L.latLngBounds([57,3],[72,33])) && !signal.aborted && sourceReady("kystverket")){
+  if(z>=4 && b.intersects(L.latLngBounds([57,3],[72,33])) && sourceReady("kystverket")) shipSources.push((async ()=>{
     try{
       const data=await fetchJson("https://kystdatahuset.kystverket.no/ws/api/ais/realtime/geojson",15000,signal,300000);
       ok++; sourceOk("kystverket");
@@ -755,7 +781,9 @@ async function loadShips(signal){
       for(const [id,x] of found) ships.set(id,x);
       renderMarkers();
     }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("kystverket", e); }
-  }
+  })());
+  await Promise.allSettled(shipSources);
+  if(signal.aborted) throw new Error("abort");
   /* Dati recenti noti restano visibili se una fonte salta un giro. */
   const cutoff = Date.now() - 30*60*1000;
   for(const [id,s] of ships) if(s.seenAt > cutoff && !found.has(id)) found.set(id, s);
@@ -1028,7 +1056,13 @@ let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = fal
    raffica (prima saltava a ogni merge: 298->2060->1495->28...).
    A fine gesto e ai cambi filtro l'aggiornamento è immediato. */
 function maybeUpdateCounts(exactCount, catCounts){
-  if(gesturing) return;
+  if(gesturing){
+    /* Sicurezza: se il gesto non chiude pulito, il contatore si
+       aggiorna comunque poco dopo invece di restare congelato a 0. */
+    clearTimeout(countTimer);
+    countTimer = setTimeout(()=>{ forceNextCount = true; renderMarkers(true); }, 900);
+    return;
+  }
   const now = Date.now();
   if(!forceNextCount && now-lastCountAt < 2000){
     clearTimeout(countTimer);
@@ -2027,9 +2061,10 @@ async function refresh(){
   renderMarkers(); /* dati in cache subito a schermo */
   setStatus(countInArea() ? `${countInArea()} ${mode==="voli"?"aerei":"navi"} in quest'area · aggiorno…` : (mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…"));
   try{
-    await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
+    const result = await (mode==="voli" ? loadFlights(signal) : loadShips(signal));
     if(gen !== refreshGen || signal.aborted) return;
-    renderMarkers(); /* aggiorna solo i marker: mai ricentrare la mappa qui */
+    forceNextCount = true;
+    renderMarkers(true); /* aggiorna solo i marker: mai ricentrare la mappa qui */
     checkFavorites(); tryOpenPending();
     const now=new Date().toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
     /* Conteggio NELL'AREA VISIBILE, coerente col contatore in alto: prima
@@ -2037,16 +2072,23 @@ async function refresh(){
        contatore mostrava 0 dopo un pan in area nuova. */
     const inArea = countInArea();
     if(!countInArea(false)){
-      /* Area nuova senza dati (o fonti in cooldown 429): non dichiarare
-         "aggiornato" a vuoto, riprova presto finché l'area si popola. */
-      setStatus(mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…");
-      if(emptyRetries < 6){ emptyRetries++; scheduleRefresh(5000); }
+      /* Area vuota: stato ONESTO (build z). Se le fonti hanno dato
+         errore/limite richieste lo diciamo, invece di uno 0 muto o un
+         "aggiornato" a vuoto; retry con backoff (8/16/32/60 s) per non
+         prolungare il rate-limit martellando ogni 5 s. */
+      const limited = result && result.errors > 0 && !result.ok;
+      const wait = Math.min(8000 * Math.pow(2, emptyRetries), 60000);
+      setStatus(limited
+        ? `Fonti ${mode==="voli"?"voli":"navi"} al limite di richieste · riprovo tra ${Math.round(wait/1000)} s`
+        : (mode==="voli" ? "Caricamento aerei in quest'area…" : "Caricamento navi in quest'area…"));
+      if(emptyRetries < 6){ emptyRetries++; scheduleRefresh(wait); }
+      else { emptyRetries = 0; armRefreshTimer(); }
     } else {
       emptyRetries = 0;
       setStatus(`Aggiornato ${now} · in quest'area ${inArea} ${mode==="voli" ? "aerei" : "navi"}` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · caricamento copertura ${coverageLoaded}/${coverageTotal}…` : ""));
     }
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
-  finally{ if(gen===refreshGen) armRefreshTimer(); }
+  finally{ if(gen===refreshGen && !emptyRetries) armRefreshTimer(); }
 }
 function armRefreshTimer(){
   clearTimeout(refreshTimer);
