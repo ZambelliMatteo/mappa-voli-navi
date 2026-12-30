@@ -465,3 +465,27 @@ semitrasparente (alpha massimo 105/255, circa 0,41), i crepuscoli
 sfumano dolcemente senza salti, la linea ambra di alba/tramonto resta
 netta, etichette e confini sono sempre visibili sopra la notte anche
 a vista mondo, e i mezzi restano sopra tutto.
+
+## Build 20261230q — linea giorno/notte stabile, niente effetto foglia
+
+Correzione dal chiarimento di Matteo sul video: il frame laggava e la
+linea gialla si muoveva come una foglia. Causa: ogni ridisegno
+(mezzi, meteo o notte) riposizionava tutti i canvas overlay
+all'angolo schermo corrente senza ridisegnarne il contenuto, cosi la
+linea restava incollata allo schermo mentre la mappa scorreva sotto e
+saltava al ridisegno successivo; in piu moveend+zoomend in coppia
+ridisegnavano tutto due volte in sincrono e la griglia notte faceva
+240x240 proiezioni con allocazioni.
+
+- Ogni overlay si ancora alla geografia solo quando viene
+  ridisegnato; durante pan/zoom il pane Leaflet lo muove gratis con
+  tile e linea, zero ridisegni durante il gesto.
+- Canvas notte con margine 30% per lato: pan e bordi coperti senza
+  ridisegno; meteo e giorno/notte restano visibili durante lo zoom
+  (scalano con la mappa), solo le sagome si nascondono.
+- Ridisegni coalescenti: un solo lavoro per frame a fine gesto,
+  meteo/notte nel frame successivo, dedupe stessa vista+minuto,
+  timer al minuto mai durante un gesto.
+- Griglia notte analitica max 160x160 con canvas riusato invece di
+  57.600 proiezioni: costo per ridisegno molto piu basso con
+  migliaia di aerei a schermo.
