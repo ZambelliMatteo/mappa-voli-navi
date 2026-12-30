@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230m";
+const BUILD = "20261230n";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -64,8 +64,14 @@ const tileOpts = {
   attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB · Navi Open Waters/facha.dev/Digitraffic/Kystverket · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
+/* Etichette/confini SOPRA il meteo (build n): prima stavano nel pane tile
+   (200) sotto l'overlay meteo (350) e Temp. le sbiadiva fino a renderle
+   illeggibili (screenshot Matteo). Ora pane dedicato 430: sopra meteo,
+   sotto sagome mezzi (460). Tile Esri Reference verificate 200 CORS *. */
+map.createPane("labelsPane"); map.getPane("labelsPane").style.zIndex = 430;
+map.getPane("labelsPane").style.pointerEvents = "none";
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-  {...tileOpts, opacity:0.85, attribution:""});
+  {...tileOpts, pane:"labelsPane", opacity:1, attribution:""});
 function syncLabels(){ const z=map.getZoom(); if(z>=4 && !map.hasLayer(labelsLayer)) labelsLayer.addTo(map); if(z<4 && map.hasLayer(labelsLayer)) map.removeLayer(labelsLayer); }
 syncLabels();
 map.zoomControl.setPosition("topright");
@@ -270,7 +276,7 @@ const FONT_STACKS = {
 const GOOGLE_FONTS = {poppins:"Poppins:wght@400;700;800", grotesk:"Space+Grotesk:wght@400;700"};
 const DEFAULT_SETTINGS = {name:"", avatar:"", accent:"#ffb02e", theme:"dark", font:"system",
   fontFamily:FONT_STACKS.system, shapeScale:1, animations:true, units:"kmh",
-  defaultMode:"voli", defaultWeather:[]};
+  defaultMode:"voli", defaultWeather:[], weatherOpacity:0.75};
 let settings = {...DEFAULT_SETTINGS};
 try{ const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)||"null");
   if(saved && typeof saved==="object") settings = {...DEFAULT_SETTINGS, ...saved};
@@ -288,6 +294,7 @@ settings.animations = settings.animations !== false;
 if(!["kmh","kn"].includes(settings.units)) settings.units = "kmh";
 if(!Array.isArray(settings.defaultWeather)) settings.defaultWeather = [];
 settings.defaultWeather = settings.defaultWeather.filter(k=>["wind","rain","temp"].includes(k));
+settings.weatherOpacity = clamp(Number(settings.weatherOpacity)||0.75, 0.25, 1);
 if(["voli","navi","satelliti"].includes(settings.defaultMode)) mode = settings.defaultMode;
 function saveSettings(){
   try{ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; }
@@ -333,6 +340,7 @@ function syncSettingsUI(){
   $("#setUnits").value=settings.units;
   $("#setDefaultMode").value=settings.defaultMode;
   document.querySelectorAll("[data-set-weather]").forEach(c=>c.checked=settings.defaultWeather.includes(c.dataset.setWeather));
+  const wo=$("#setWeatherOpacity"); if(wo){ wo.value=settings.weatherOpacity; $("#weatherOpacityVal").textContent=Math.round(settings.weatherOpacity*100)+"%"; }
   document.querySelectorAll("#accentSwatches button").forEach(b=>
     b.classList.toggle("active", b.dataset.color.toLowerCase()===settings.accent.toLowerCase()));
 }
@@ -390,6 +398,7 @@ function initSettings(){
   $("#setTheme").onchange=e=>updateSetting({theme:e.target.value});
   $("#setFont").onchange=e=>updateSetting({font:e.target.value});
   $("#setShapeScale").oninput=e=>updateSetting({shapeScale:Number(e.target.value)},true);
+  $("#setWeatherOpacity").oninput=e=>{ updateSetting({weatherOpacity:Number(e.target.value)}); drawWeather(); };
   $("#setAnimations").onchange=e=>updateSetting({animations:e.target.checked});
   $("#setUnits").onchange=e=>updateSetting({units:e.target.value});
   $("#setDefaultMode").onchange=e=>{ updateSetting({defaultMode:e.target.value});
@@ -1485,8 +1494,8 @@ function updateCounts(exactCount, catCounts){
    Griglia Open-Meteo densa sull'area visibile -> canvas piccolo
    cols×rows colorato per valore -> ingrandito con smoothing+blur:
    zone sfumate continue, niente frecce né etichette sparse. */
-const tempStops = [[-25,[49,54,149]],[-10,[69,117,180]],[0,[116,173,209]],[8,[171,217,233]],
-  [15,[255,255,191]],[22,[254,204,92]],[28,[253,141,60]],[35,[240,59,32]],[42,[189,0,38]]];
+const tempStops = [[-25,[49,54,149]],[-10,[69,117,180]],[0,[116,173,209]],[8,[110,185,225]],
+  [15,[250,220,130]],[22,[254,204,92]],[28,[253,141,60]],[35,[240,59,32]],[42,[189,0,38]]];
 const windStops = [[0,[34,94,168,0]],[8,[65,182,196,90]],[18,[161,218,180,130]],
   [30,[255,255,204,160]],[45,[254,204,92,190]],[65,[253,141,60,220]],[90,[240,59,32,245]]];
 function scaleColor(stops, v){
@@ -1543,6 +1552,7 @@ function drawWeatherCover(ctx, comp, dx, dy, dw, dh, size){
 }
 function drawWeather(){
   sizeOverlays();
+  weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   const {ctx} = weatherOverlay;
   const size = map.getSize();
   ctx.setTransform(1,0,0,1,0,0); /* canvas meteo a 1x: zone morbide */
@@ -1562,17 +1572,17 @@ function drawWeather(){
   const layers = [];
   if(weatherOn.has("temp")) layers.push(["temp", v=>{
     if(!Number.isFinite(v.temp)) return null;
-    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],152];
+    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],118];
   }]);
   if(weatherOn.has("wind")) layers.push(["wind", v=>{
     if(!Number.isFinite(v.wind)) return null;
-    const c = scaleColor(windStops, v.wind); return [c[0],c[1],c[2],c[3]];
+    const c = scaleColor(windStops, v.wind); return [c[0],c[1],c[2],Math.round(c[3]*0.72)];
   }]);
   if(weatherOn.has("rain")) layers.push(["rain", v=>{
-    if(v.snow > 0){ const a = clamp(90+v.snow*160,90,235); return [240,249,255,a]; }
+    if(v.snow > 0){ const a = clamp(70+v.snow*130,70,200); return [240,249,255,a]; }
     if(!(v.rain > 0)) return null;
     const t = clamp(Math.log1p(v.rain)/Math.log1p(8), 0, 1);
-    return [Math.round(125-90*t), Math.round(211-90*t), 252, Math.round(110+140*t)];
+    return [Math.round(125-90*t), Math.round(211-90*t), 252, Math.round(85+115*t)];
   }]);
   /* Composite unico a bassa risoluzione (griglia x8, es. 224x128 px)
      calcolato UNA volta per dataset+layer attivi, blur compreso a
@@ -2629,7 +2639,7 @@ function armWatchdog(gen){
     fetchCache.clear(); sourceCooldown.clear(); emptyRetries = 0;
     gesturing = false;
     vehicleOverlay.canvas.style.opacity = "1";
-    weatherOverlay.canvas.style.opacity = "1";
+    weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
     setStatus("Nessun mezzo ricevuto: riprovo con altre rotte delle fonti…");
     renderDiagnostics();
     refresh();
@@ -2705,7 +2715,7 @@ map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTim
   /* Sicurezza: se moveend/zoomend non arriva (browser in-app), dopo
      2,5 s sblocca contatore e canvas invece di restare congelati. */
   gestureEndTimer = setTimeout(()=>{ gesturing = false; zooming = false;
-    vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = "1";
+    vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
     forceNextCount = true; renderMarkers(true); }, 2500); });
 map.on("zoomstart", ()=>{ zooming = true;
   vehicleOverlay.canvas.style.opacity = "0";
@@ -2714,7 +2724,7 @@ map.on("zoomstart", ()=>{ zooming = true;
 map.on("moveend zoomend", ()=>{ zooming = false;
   syncLabels();
   vehicleOverlay.canvas.style.opacity = "1";
-  weatherOverlay.canvas.style.opacity = "1";
+  weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
   renderMarkers(true); drawWeather(); /* icone subito, dai dati già in memoria */
   /* Contatore: resta congelato durante tutto il gesto (inclusa inerzia e

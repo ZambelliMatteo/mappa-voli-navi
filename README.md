@@ -4,6 +4,10 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230n — mappa leggibile sotto il meteo
+
+Etichette di città/paesi e confini (Esri Reference) stanno in un pane sopra l'overlay meteo e sotto le sagome dei mezzi, con luminosità/contrasto rinforzati: la mappa resta visibile anche con Temperatura attiva. Opacità meteo ridotta e bilanciata per layer (temperatura, vento, pioggia/neve meno lattiginosi) e slider "Opacità meteo" in Impostazioni → Mappa, salvato nel browser.
+
 ## Build 20261230m — filtro Starlink e aerei Visibili a bassa quota
 
 - **Starlink (campione)**: nuova categoria satelliti, **spenta di base**.
@@ -78,7 +82,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230m` (visibile nel pannello filtri; asset con query `?v=20261230m` per evitare cache vecchie).
+Build corrente: `20261230n` (visibile nel pannello filtri; asset con query `?v=20261230n` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 

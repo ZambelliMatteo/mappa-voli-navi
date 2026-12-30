@@ -34,7 +34,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261230m">
+  <link rel="stylesheet" href="style.css?v=20261230n">
 </head>
 <body>
   <main id="app">
@@ -163,7 +163,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230m · filtro Starlink (campione) e aerei Visibili a bassa quota</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230n · mappa leggibile sotto il meteo, etichette sopra</p>
       </div>
     </section>
 
@@ -218,6 +218,9 @@
           <h3><svg class="ic ic-card" aria-hidden="true"><use href="#i-map"></use></svg>Mappa</h3>
           <label class="set-label">Dimensione sagome <span id="shapeScaleVal" class="set-value"></span>
             <input id="setShapeScale" type="range" min="0.7" max="1.5" step="0.05">
+          </label>
+          <label class="set-label">Opacità meteo <span id="weatherOpacityVal" class="set-value"></span>
+            <input id="setWeatherOpacity" type="range" min="0.25" max="1" step="0.05">
           </label>
           <label class="set-check"><span>Animazioni</span><input id="setAnimations" type="checkbox" role="switch"></label>
           <label class="set-label">Unità velocità
@@ -310,6 +313,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261230m"></script>
+  <script defer src="app.js?v=20261230n"></script>
 </body>
 </html>
