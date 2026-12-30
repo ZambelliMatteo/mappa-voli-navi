@@ -455,3 +455,13 @@ Impostazioni.
   anche trascinando la mappa o cambiando modalità.
 - **Pulsante pausa eliminato** dalla barra superiore e dalla logica:
   gli aggiornamenti si sospendono solo a scheda nascosta.
+
+## Build 20261230p — giorno chiaro, notte velo leggero
+
+Correzione dal video di Matteo: la linea giorno/notte rendeva tutta la
+mappa troppo scura. Ora il lato giorno resta completamente chiaro
+(alpha 0 con Sole sopra l'orizzonte), la notte e solo un velo blu
+semitrasparente (alpha massimo 105/255, circa 0,41), i crepuscoli
+sfumano dolcemente senza salti, la linea ambra di alba/tramonto resta
+netta, etichette e confini sono sempre visibili sopra la notte anche
+a vista mondo, e i mezzi restano sopra tutto.

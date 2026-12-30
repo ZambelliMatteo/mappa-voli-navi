@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230o";
+const BUILD = "20261230p";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -72,7 +72,7 @@ map.createPane("labelsPane"); map.getPane("labelsPane").style.zIndex = 430;
 map.getPane("labelsPane").style.pointerEvents = "none";
 const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
   {...tileOpts, pane:"labelsPane", opacity:1, attribution:""});
-function syncLabels(){ const z=map.getZoom(); if(z>=4 && !map.hasLayer(labelsLayer)) labelsLayer.addTo(map); if(z<4 && map.hasLayer(labelsLayer)) map.removeLayer(labelsLayer); }
+function syncLabels(){ if(!map.hasLayer(labelsLayer)) labelsLayer.addTo(map); } /* etichette sempre visibili, anche a vista mondo (build p) */
 syncLabels();
 map.zoomControl.setPosition("topright");
 
@@ -1539,12 +1539,16 @@ function sunAltitudeDeg(lat, lon, sun){
   return Math.asin(clamp(s,-1,1))/rad;
 }
 function nightAlpha(altDeg){
-  /* Alpha continuo: 0 in pieno giorno, sale nei crepuscoli. */
-  if(altDeg >= 1) return 0;
-  if(altDeg >= -6) return 34 + (1-altDeg)/7*38;        /* civile */
-  if(altDeg >= -12) return 72 + (-6-altDeg)/6*38;      /* nautico */
-  if(altDeg >= -18) return 110 + (-12-altDeg)/6*34;    /* astronomico */
-  return 144;                                           /* notte piena */
+  /* Build p: giorno completamente chiaro (alpha 0 finche il Sole e
+     sopra l'orizzonte), notte solo velo blu semitrasparente con
+     alpha max 105/255 = 0,41. Crepuscoli sfumati dolci e continui,
+     senza salti: 0 -> 26 civile -> 52 nautico -> 82 astronomico. */
+  if(altDeg >= 0) return 0;
+  if(altDeg >= -6) return (-altDeg)/6*26;              /* civile */
+  if(altDeg >= -12) return 26 + (-6-altDeg)/6*26;      /* nautico */
+  if(altDeg >= -18) return 52 + (-12-altDeg)/6*30;     /* astronomico */
+  if(altDeg >= -24) return 82 + (-18-altDeg)/6*23;     /* verso notte piena */
+  return 105;                                          /* notte: velo leggero */
 }
 let nightTimer = null;
 function drawDayNight(){
@@ -1565,7 +1569,7 @@ function drawDayNight(){
     const a = nightAlpha(alt);
     if(a <= 0) continue;
     const idx = (j*W+i)*4;
-    img.data[idx]=4; img.data[idx+1]=10; img.data[idx+2]=30; img.data[idx+3]=a;
+    img.data[idx]=12; img.data[idx+1]=28; img.data[idx+2]=66; img.data[idx+3]=a;
   }
   sctx.putImageData(img,0,0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
@@ -1628,7 +1632,7 @@ function initDayNight(){
   nightTimer = setInterval(()=>{ if(dayNightOn && !document.hidden) drawDayNight(); }, 60000);
 }
 
-/* ---------- Insegui il mezzo (build o) ----------
+/* ---------- Insegui il mezzo (build o, velo alleggerito build p) ----------
    La mappa resta centrata sul mezzo scelto e lo segue a ogni
    aggiornamento posizione, con pan dolce e zoom dell'utente
    rispettato. Stop: pulsante Stop, trascinamento mappa, cambio
@@ -1936,7 +1940,7 @@ function gradientCss(stops, alpha=false){
 }
 function renderWeatherLegend(){
   const parts=[], st=weatherData?.stats;
-  if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.75),rgba(4,10,30,.95))"></div><span>linea ambra=alba/tramonto · fasce=crepuscoli</span></div>`);
+  if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.45),rgba(12,28,66,.62))"></div><span>linea ambra=alba/tramonto · fasce=crepuscoli</span></div>`);
   const fmt=(v,d=0)=>Number.isFinite(v)?v.toFixed(d).replace(".",","):"—";
   if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>${st?fmt(st.tempMin)+"…"+fmt(st.tempMax)+"°C in area":"-25…42°C"}</span></div>`);
   if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>${st?"max "+fmt(st.windMax)+" km/h · frecce=direzione":"0…90 km/h"}</span></div>`);
