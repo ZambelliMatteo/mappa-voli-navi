@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230s";
+const BUILD = "20261230t";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -116,11 +116,28 @@ const vehicleOverlay = makeOverlay("vehiclePane");
 const DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.5);
 weatherOverlay.dpr = 1;
 vehicleOverlay.dpr = DPR;
-/* Build q (anti "foglia"): il canvas notte e piu grande dello schermo
-   (margine 30% per lato) e ancorato alla GEOGRAFIA: durante pan/zoom
-   trasla/scala gratis col pane Leaflet insieme a tile e linea, senza
-   ridisegni e senza restare incollato allo schermo. */
-weatherOverlay.pad = 0; vehicleOverlay.pad = 0;
+/* Build t: canvas overlay PIU GRANDI dello schermo e ancorati alla
+   geografia. Il margine (25% meteo, 35% mezzi per lato) copre il pan:
+   durante il trascinamento Leaflet trasla il pane e veicoli/meteo si
+   muovono insieme a tile e continenti, senza ridisegni. Il ridisegno
+   durante il gesto era la causa dello slittamento nel video: ogni
+   merge dati ri-ancorava il canvas all'angolo schermo corrente, cosi
+   i veicoli restavano quasi fermi sullo schermo mentre la mappa
+   scorreva sotto, poi saltavano. Ora i ridisegni overlay sono
+   rinviati a fine gesto (vedi deferOverlayDraw). */
+weatherOverlay.pad = 0.25; vehicleOverlay.pad = 0.35;
+let mapMoveDepth = 0, overlayDrawDeferred = false, lastMapMoveAt = 0;
+function overlayGestureActive(){ return mapMoveDepth > 0; }
+function deferOverlayDraw(){
+  if(!overlayGestureActive()) return false;
+  overlayDrawDeferred = true;
+  return true;
+}
+function overlayGeometry(o){
+  const size = map.getSize();
+  const padX = Math.round(size.x*(o.pad||0)), padY = Math.round(size.y*(o.pad||0));
+  return {size, padX, padY, cssW:size.x+2*padX, cssH:size.y+2*padY};
+}
 function sizeOverlays(){
   /* SOLO misura, mai posizione (build q): prima ogni disegno (mezzi,
      meteo o notte) riposizionava TUTTI i canvas all'angolo schermo
@@ -132,8 +149,7 @@ function sizeOverlays(){
   const size = map.getSize();
   if(!size.x || !size.y) return;
   for(const o of [weatherOverlay, vehicleOverlay]){
-    const cssW = Math.round(size.x * (1 + 2*(o.pad||0)));
-    const cssH = Math.round(size.y * (1 + 2*(o.pad||0)));
+    const {cssW, cssH} = overlayGeometry(o);
     const w = Math.round(cssW * o.dpr), h = Math.round(cssH * o.dpr);
     if(o.canvas.width !== w || o.canvas.height !== h){
       o.canvas.width = w; o.canvas.height = h;
@@ -144,10 +160,10 @@ function sizeOverlays(){
   }
 }
 function anchorOverlay(o){
-  const size = map.getSize();
+  const {padX, padY} = overlayGeometry(o);
   const tl = map.containerPointToLayerPoint([0,0]);
-  L.DomUtil.setPosition(o.canvas,
-    [tl.x - Math.round(size.x*(o.pad||0)), tl.y - Math.round(size.y*(o.pad||0))]);
+  o.anchor = {x:tl.x-padX, y:tl.y-padY, padX, padY};
+  L.DomUtil.setPosition(o.canvas, [o.anchor.x, o.anchor.y]);
   o.anchored = true;
 }
 sizeOverlays();
@@ -1180,13 +1196,13 @@ function drawShipShape(ctx, cat, s, color){
 /* Densità: disegna fino a migliaia di sagome; oltre, campione distribuito
    a griglia (round-robin per cella) così nessuna zona resta vuota. */
 function stableHash(str){ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))|0; return h; }
-function distributedSample(items, cap){
+function distributedSample(items, cap, sampleBounds){
   if(items.length <= cap) return items;
   /* Ordine stabile per hash id: campione uguale a ogni ridisegno
      (niente sfarfallio) e non sbilanciato sugli hub caricati per primi. */
   for(const it of items) if(it._h===undefined) it._h = stableHash(String(it.hex||it.mmsi));
   items = [...items].sort((a,b)=>a._h-b._h);
-  const b = map.getBounds();
+  const b = sampleBounds || map.getBounds();
   const cols = 64, rows = 44, cells = new Map();
   for(const it of items){
     const cx = clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
@@ -1265,6 +1281,7 @@ function drawShapeDirect(ctx, kind, it, s, x, y, headingDeg, famous=false){
   ctx.restore();
 }
 function renderMarkers(force=false){
+  if(deferOverlayDraw()){ clearTimeout(renderTimer); renderTimer = null; renderQueued = false; return; }
   if(force){
     /* Disegno immediato e sincrono: contatore e sagome coerenti subito,
        senza dipendere da rAF (sospeso nel browser in-app iOS). */
@@ -1278,7 +1295,8 @@ function renderMarkers(force=false){
   const go = ()=>{
     renderTimer=null;
     let done = false;
-    const draw = ()=>{ if(done) return; done = true; renderQueued=false; drawVehicles(); };
+    const draw = ()=>{ if(done) return; done = true; renderQueued=false;
+      if(deferOverlayDraw()) return; drawVehicles(); };
     requestAnimationFrame(draw);
     setTimeout(draw, 450);
   };
@@ -1366,6 +1384,7 @@ function renderVisibleFlightsList(force=false){
 }
 
 function drawVehicles(){
+  if(deferOverlayDraw()) return;
   const drawStart = performance.now();
   lastDrawAt = drawStart;
   let exactCount = 0, catCounts = {}, drawn = 0;
@@ -1380,13 +1399,15 @@ function drawVehicles(){
     }
     if(!zooming) vehicleOverlay.canvas.style.opacity = "1";
     sizeOverlays(); anchorOverlay(vehicleOverlay);
-    const size = map.getSize();
+    const {size, padX, padY, cssW, cssH} = overlayGeometry(vehicleOverlay);
     if(size.x < 10 || size.y < 10) throw new Error("mappa con misura zero");
     const {ctx} = vehicleOverlay;
     ctx.setTransform(DPR,0,0,DPR,0,0);
-    ctx.clearRect(0,0,size.x,size.y);
+    ctx.clearRect(0,0,cssW,cssH);
     drawnItems = [];
-    const drawB = viewBounds(0.03), exactB = map.getBounds();
+    /* Area disegnata = schermo + margine canvas: i veicoli ai bordi
+       entrano gia disegnati durante il pan, fissi sulla geografia. */
+    const drawB = viewBounds(vehicleOverlay.pad + 0.03), exactB = map.getBounds();
     const s = Math.max(6, shapeSize() || 12);
     const cap = Math.max(300, drawCap() || 300); /* cap minimo garantito */
     diag.draw.cap = cap;
@@ -1422,8 +1443,8 @@ function drawVehicles(){
     const pxPerDeg = ws / 360;
     const mercY = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
       return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws; };
-    const cy = mercY(center.lat), cx0 = size.x/2, cy0 = size.y/2;
-    for(const it of distributedSample(vis, cap)){
+    const cy = mercY(center.lat), cx0 = padX + size.x/2, cy0 = padY + size.y/2;
+    for(const it of distributedSample(vis, cap, drawB)){
       let dLon = it.lon - center.lng;
       if(dLon > 180) dLon -= 360; else if(dLon < -180) dLon += 360;
       const x = cx0 + dLon * pxPerDeg, y = cy0 + mercY(it.lat) - cy;
@@ -1442,7 +1463,8 @@ function drawVehicles(){
       const sp = vehicleSprite(kind, it.category, it.t, s, heading, !!famous);
       if(sp) ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
       else drawShapeDirect(ctx, kind, it, s, x, y, heading, !!famous);
-      drawnItems.push({x, y, item:it, kind});
+      drawnItems.push({x, y, layerX:vehicleOverlay.anchor.x+x,
+        layerY:vehicleOverlay.anchor.y+y, item:it, kind});
       drawn++;
     }
     try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
@@ -1474,7 +1496,7 @@ function drawVehicles(){
 map.on("click", e=>{
   let best = null, bestD = 28;
   for(const d of drawnItems){
-    const dist = Math.hypot(d.x-e.containerPoint.x, d.y-e.containerPoint.y);
+    const dist = Math.hypot(d.layerX-e.layerPoint.x, d.layerY-e.layerPoint.y);
     if(dist < bestD){ bestD = dist; best = d; }
   }
   if(best) best.kind==="flight" ? showFlight(best.item) : best.kind==="sat" ? showSat(best.item) : showShip(best.item);
@@ -1489,7 +1511,8 @@ function maybeUpdateCounts(exactCount, catCounts){
     /* Sicurezza: se il gesto non chiude pulito, il contatore si
        aggiorna comunque poco dopo invece di restare congelato a 0. */
     clearTimeout(countTimer);
-    countTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(true); }, 900);
+    countTimer = setTimeout(()=>{ if(overlayGestureActive()) return;
+      gesturing = false; forceNextCount = true; renderMarkers(true); }, 900);
     return;
   }
   const now = Date.now();
@@ -1778,12 +1801,14 @@ function drawWeatherCover(ctx, comp, dx, dy, dw, dh, size){
   if(dx+dw<size.x && dy+dh<size.y) ctx.drawImage(comp, W-1,H-1,1,1, dx+dw,dy+dh, size.x-(dx+dw),size.y-(dy+dh));
 }
 function drawWeather(){
+  if(deferOverlayDraw()) return;
   sizeOverlays(); anchorOverlay(weatherOverlay);
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   const {ctx} = weatherOverlay;
-  const size = map.getSize();
+  const {size, padX, padY, cssW, cssH} = overlayGeometry(weatherOverlay);
+  const canvasSize = {x:cssW, y:cssH};
   ctx.setTransform(1,0,0,1,0,0); /* canvas meteo a 1x: zone morbide */
-  ctx.clearRect(0,0,size.x,size.y);
+  ctx.clearRect(0,0,cssW,cssH);
   if(!weatherOn.size || !weatherData) return;
   const {cols, rows, bounds, values} = weatherData;
   /* Angoli della griglia in pixel schermo (la griglia copre l'area
@@ -1793,8 +1818,9 @@ function drawWeather(){
      fuori schermo o compresse in un rettangolo. */
   const center = map.getCenter();
   const shift = 360*Math.round((center.lng-(bounds.west+bounds.east)/2)/360);
-  const nw = map.latLngToContainerPoint([bounds.north, bounds.west+shift]);
-  const se = map.latLngToContainerPoint([bounds.south, bounds.east+shift]);
+  const nw0 = map.latLngToContainerPoint([bounds.north, bounds.west+shift]);
+  const se0 = map.latLngToContainerPoint([bounds.south, bounds.east+shift]);
+  const nw = {x:nw0.x+padX, y:nw0.y+padY}, se = {x:se0.x+padX, y:se0.y+padY};
   const cellW = (se.x-nw.x)/cols, cellH = (se.y-nw.y)/rows;
   const layers = [];
   if(weatherOn.has("temp")) layers.push(["temp", v=>{
@@ -1855,7 +1881,7 @@ function drawWeather(){
   /* Mezza cella di margine: i valori sono ai centri cella. Copertura
      totale schermo con bordi replicati: niente rettangolo parziale. */
   drawWeatherCover(ctx, weatherData.composite, nw.x-cellW/2, nw.y-cellH/2,
-    (se.x-nw.x)+cellW, (se.y-nw.y)+cellH, size);
+    (se.x-nw.x)+cellW, (se.y-nw.y)+cellH, canvasSize);
   /* Direzione vento: poche frecce piccole e chiare (verso dove soffia),
      solo se le celle sono abbastanza grandi da non confondere. */
   if(weatherOn.has("wind") && cellW>30 && cellH>24){
@@ -1867,7 +1893,7 @@ function drawWeather(){
       const v=values[j*cols+i];
       if(!v || !Number.isFinite(v.windDir) || !(v.wind>=4)) continue;
       const x=nw.x+(i+.5)*cellW, y=se.y-(j+.5)*cellH;
-      if(x<8||y<8||x>size.x-8||y>size.y-8) continue;
+      if(x<8||y<8||x>cssW-8||y>cssH-8) continue;
       const toward=(v.windDir+180)*Math.PI/180; /* direzione meteo = da dove viene */
       const len=clamp(7+v.wind*0.16,8,17);
       const dx=Math.sin(toward)*len, dy=-Math.cos(toward)*len;
@@ -2922,18 +2948,30 @@ function scheduleRefresh(delay=700){
   clearTimeout(moveDebounce);
   moveDebounce = setTimeout(()=>{ if(!document.hidden) refresh(); }, delay);
 }
-/* Gesti: durante pan il canvas nel pane trasla gratis con la mappa
-   (posizioni giuste, zero lavoro). Durante lo zoom Leaflet SCALA il
+/* Gesti (build t): durante pan i canvas overlay piu grandi dello
+   schermo traslano col pane Leaflet insieme alla geografia; NESSUN
+   ridisegno/ri-ancoraggio a meta gesto, anche se arrivano dati nuovi
+   (rinviati a moveend). Durante lo zoom Leaflet SCALA il
    pane: sagome enormi/sfocate a metà pinch (video). Quindi overlay
    nascosti durante lo zoom e ridisegnati nitidi a fine gesto;
    contatore congelato per tutto il gesto, aggiornato una volta dopo. */
-let gestureEndTimer = null;
-map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer);
-  /* Sicurezza: se moveend/zoomend non arriva (browser in-app), dopo
-     2,5 s sblocca contatore e canvas invece di restare congelati. */
-  gestureEndTimer = setTimeout(()=>{ gesturing = false; zooming = false;
+let gestureEndTimer = null, gestureSafetyTimer = null;
+function armGestureSafety(){
+  clearTimeout(gestureSafetyTimer);
+  gestureSafetyTimer = setTimeout(()=>{
+    /* Sblocca solo se la mappa e davvero ferma da oltre 900 ms: un
+       trascinamento lungo non deve far ridisegnare i veicoli a meta
+       gesto (slittamento video), ma un moveend perso non deve lasciare
+       contatore e canvas congelati. */
+    if(Date.now()-lastMapMoveAt < 900){ armGestureSafety(); return; }
+    mapMoveDepth = 0; gesturing = false; zooming = false;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
-    forceNextCount = true; renderMarkers(true); }, 2500); });
+    forceNextCount = true; renderMarkers(true); drawWeather();
+  }, 1000);
+}
+map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer);
+  mapMoveDepth++; lastMapMoveAt = Date.now(); armGestureSafety(); });
+map.on("move zoom", ()=>{ lastMapMoveAt = Date.now(); });
 map.on("zoomstart", ()=>{ zooming = true;
   /* Solo le sagome si nascondono in zoom (diventerebbero enormi).
      Meteo e giorno/notte RESTANO visibili ancorati al pane: Leaflet
@@ -2943,6 +2981,7 @@ map.on("zoomstart", ()=>{ zooming = true;
 });
 let moveEndQueued = false;
 map.on("moveend zoomend", ()=>{ zooming = false;
+  mapMoveDepth = Math.max(0, mapMoveDepth-1); lastMapMoveAt = Date.now();
   syncLabels();
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
@@ -2955,9 +2994,11 @@ map.on("moveend zoomend", ()=>{ zooming = false;
   if(!moveEndQueued){
     moveEndQueued = true;
     const run = ()=>{ moveEndQueued = false;
+      if(overlayGestureActive()){ overlayDrawDeferred = true; return; }
+      overlayDrawDeferred = false;
       renderMarkers(true);
-      requestAnimationFrame(()=>{ if(!gesturing){ drawWeather(); drawDayNight(); } });
-      setTimeout(()=>{ if(!gesturing){ drawWeather(); drawDayNight(); } }, 350);
+      requestAnimationFrame(()=>{ if(!overlayGestureActive()){ drawWeather(); drawDayNight(); } });
+      setTimeout(()=>{ if(!overlayGestureActive()){ drawWeather(); drawDayNight(); } }, 350);
     };
     requestAnimationFrame(run); setTimeout(()=>{ if(moveEndQueued) run(); }, 120);
   }
@@ -2966,7 +3007,8 @@ map.on("moveend zoomend", ()=>{ zooming = false;
      movimento. Prima si sbloccava al primo moveend e poi saltava a ogni
      merge dati del refresh successivo. */
   clearTimeout(gestureEndTimer);
-  gestureEndTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(true); }, 400);
+  gestureEndTimer = setTimeout(()=>{ if(overlayGestureActive()) return;
+    gesturing = false; forceNextCount = true; renderMarkers(true); }, 400);
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
   if(mode==="satelliti" && activeSats.has("starlink")) maybeResampleStarlink();
   if(weatherNeedsReload()) scheduleWeather(400);

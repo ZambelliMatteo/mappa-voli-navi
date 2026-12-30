@@ -4,6 +4,18 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230t — veicoli ancorati alla geografia
+
+Corretto lo slittamento di aerei e navi durante il trascinamento: i canvas
+overlay di mezzi e meteo sono più grandi dello schermo (margine 35% e 25%
+per lato) e ancorati alle coordinate Leaflet, così durante pan/zoom si
+muovono insieme a tile e continenti. Nessun ridisegno o ri-ancoraggio a
+metà gesto, anche quando arrivano dati nuovi: gli aggiornamenti visivi
+sono rinviati a fine movimento e disegnano subito l'ultima posizione nota.
+Prima ogni merge dati ri-ancorava il canvas all'angolo schermo corrente:
+i veicoli restavano quasi fermi sullo schermo mentre la mappa scorreva
+sotto, poi saltavano alla posizione giusta.
+
 ## Build 20261230s — linea giorno/notte geografica
 
 Terminatore rifatto in coordinate geografiche: poligoni vettoriali Leaflet (ventaglio dall'antipode del punto subsolare ai cerchi di altezza Sole 0/-6/-12/-18°) replicati sulle tre copie del mondo (-360/0/+360), più marcatore Sole sulle tre copie. Linea ambra, velo notte e Sole restano fissi rispetto ai continenti durante pan/zoom, senza ridisegni a fine gesto (aggiornamento solo al minuto). Prima era un canvas ancorato allo schermo: nel video a vista mondo la linea si spostava rispetto alla geografia e le copie mondo erano disallineate.
@@ -86,7 +98,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230s` (visibile nel pannello filtri; asset con query `?v=20261230s` per evitare cache vecchie).
+Build corrente: `20261230t` (visibile nel pannello filtri; asset con query `?v=20261230t` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
