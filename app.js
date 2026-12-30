@@ -1,11 +1,34 @@
 "use strict";
-const BUILD = "20261230i";
+const BUILD = "20261230j";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 /* Icone SVG lineari dallo sprite in index.html: niente emoji nell'UI. */
 const icon = (name, cls="") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+/* Regola dell'ultimo pannello (build j): una sola finestra aperta alla
+   volta tra Filtri, Impostazioni, Playlist, Condividi, Aggiungi a
+   playlist e scheda mezzo. Aprirne una chiude le altre (prima scheda
+   veicolo e Filtri si sovrapponevano). Eccezione: la modale playlist
+   (rinomina/elimina) resta sopra il suo pannello genitore. Chiudendo la
+   scheda per aprire un pannello, selezione/rotta/scia restano sulla
+   mappa come evidenza del mezzo scelto. */
+const PANEL_IDS = ["panel","settingsPanel","playlistsPanel","sharePanel","addToPanel"];
+function syncPanelAria(){
+  $("#filtersBtn")?.setAttribute("aria-expanded", String(!$("#panel")?.classList.contains("closed")));
+  $("#settingsBtn")?.setAttribute("aria-expanded", String(!$("#settingsPanel")?.classList.contains("closed")));
+}
+function closeOtherPanels(exceptId){
+  for(const id of PANEL_IDS) if(id!==exceptId) document.getElementById(id)?.classList.add("closed");
+  if(exceptId!=="detail"){ const d=$("#detail"); if(d) d.hidden=true; }
+  syncPanelAria();
+}
+function openOnlyPanel(id){
+  closeOtherPanels(id);
+  document.getElementById(id)?.classList.remove("closed");
+  syncPanelAria();
+}
+function openDetailPanel(){ closeOtherPanels("detail"); $("#detail").hidden=false; }
 /* Diagnostica caricamento (build 20261230c): esiti per fonte, errori JS,
    mezzi in memoria/in area. Visibile in Filtri: dal prossimo screenshot
    si capisce subito se il problema è rete, filtri o codice. */
@@ -335,8 +358,8 @@ function initSettings(){
     sw.appendChild(b);
   }
   const panelEl=$("#settingsPanel"), btn=$("#settingsBtn");
-  const setOpen=open=>{ panelEl.classList.toggle("closed",!open);
-    btn.setAttribute("aria-expanded",String(open)); if(open) setPanel(false); };
+  const setOpen=open=>{ if(open) openOnlyPanel("settingsPanel");
+    else { panelEl.classList.add("closed"); syncPanelAria(); } };
   btn.onclick=()=>setOpen(panelEl.classList.contains("closed"));
   $("#settingsClose").onclick=()=>setOpen(false);
   /* Chiusura toccando fuori dalla finestra o con Escape. */
@@ -1585,7 +1608,7 @@ makeChips($("#flightFilters"), flightCats, activeFlights, "flight");
 makeChips($("#shipFilters"), shipCats, activeShips, "ship");
 makeChips($("#satFilters"), satCats, activeSats, "sat");
 const panel=$("#panel"), filtersBtn=$("#filtersBtn");
-function setPanel(open){ panel.classList.toggle("closed",!open); filtersBtn.setAttribute("aria-expanded",String(open)); }
+function setPanel(open){ if(open) openOnlyPanel("panel"); else { panel.classList.add("closed"); syncPanelAria(); } }
 setPanel(window.innerWidth >= 760);
 filtersBtn.onclick=()=>{ setPanel(panel.classList.contains("closed")); renderDiagnostics(); };
 $("#filtersClose").onclick=()=>setPanel(false);
@@ -1602,7 +1625,9 @@ function updateHidden(){
   const hidden = mode==="voli" ? Object.keys(flightCats).length-activeFlights.size
     : mode==="navi" ? Object.keys(shipCats).length-activeShips.size
     : Object.keys(satCats).length-activeSats.size;
-  $("#hiddenCount").textContent=hidden?`(${hidden} nascoste)`:"";
+  $("#hiddenCount").textContent=hidden?String(hidden):"";
+  filtersBtn.setAttribute("aria-label", hidden?`Filtri, ${hidden} categorie nascoste`:"Filtri");
+  filtersBtn.title = hidden?`Filtri (${hidden} categorie nascoste)`:"Filtri";
 }
 updateHidden();
 function setMode(next, refreshNow=true){
@@ -2020,7 +2045,7 @@ async function showFlight(a){
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
     ${distanceText(a.lat,a.lon)}<div id="flightPhoto"></div><p id="routeInfo">Cerco compagnia e rotta…</p><p>Fonte: ${esc(a.source||"ADS-B")}</p>
     ${detailActionsHtml("flight",String(a.hex).toLowerCase(),name)}`;
-  $("#detail").hidden=false;
+  openDetailPanel();
   bindDetailActions("flight",String(a.hex).toLowerCase(),name);
   drawTrail("flight",String(a.hex).toLowerCase());
   loadFlightPhoto(a.r, token);
@@ -2334,7 +2359,7 @@ function showShip(s){
     ${countryLine("Bandiera", shipCountry(s))}
     ${distanceText(s.lat,s.lon)}<div id="shipPhoto"></div><p id="shipRouteInfo"></p><p><a class="ship-photo-link" href="https://www.vesselfinder.com/vessels/details/${encodeURIComponent(s.mmsi)}" target="_blank" rel="noopener">${icon("image","ic-sm")}Foto della nave su VesselFinder</a></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
     ${detailActionsHtml("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi))}`;
-  $("#detail").hidden=false;
+  openDetailPanel();
   bindDetailActions("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi));
   drawTrail("ship",String(s.mmsi));
   loadShipPhoto(s, token);
@@ -3067,7 +3092,7 @@ function showSat(sat){
     ${distanceText(sat.lat, sat.lon)}
     <p><small>Orbita tratteggiata: giro completo stimato dagli elementi orbitali CelesTrak propagati nel browser. Cerchio: zona da cui è sopra l'orizzonte.</small></p>
     ${detailActionsHtml("sat", String(sat.norad), sat.name)}`;
-  $("#detail").hidden = false;
+  openDetailPanel();
   bindDetailActions("sat", String(sat.norad), sat.name);
   loadSatPhoto(sat, token);
   syncSatDetail(true);
@@ -3137,7 +3162,7 @@ async function openShare(sel=null, what="Questa vista"){
   $("#shareWhat").textContent = what;
   $("#shareUrl").value = url;
   $("#shareMsg").textContent = "";
-  $("#sharePanel").classList.remove("closed");
+  openOnlyPanel("sharePanel");
   $("#shareNative").hidden = !navigator.share;
   const canvas = $("#shareQr"), ctx = canvas.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0,0,220,220);
@@ -3365,7 +3390,7 @@ function openAddTo(kind, id, label){
   };
   $("#addToCreateBtn").onclick = create;
   input.onkeydown = e=>{ if(e.key==="Enter"){ e.preventDefault(); create(); } };
-  $("#addToPanel").classList.remove("closed");
+  openOnlyPanel("addToPanel");
 }
 function renderPlaylists(){
   const wrap = $("#plList"); if(!wrap) return;
@@ -3468,7 +3493,7 @@ function initPlaylists(){
       setStatus("Avvisi in pagina attivi; notifiche browser non autorizzate");
   };
   $("#playlistsBtn").onclick = ()=>{
-    renderPlaylists(); $("#playlistsPanel").classList.remove("closed");
+    renderPlaylists(); openOnlyPanel("playlistsPanel");
     if(plMigratedMoved) setStatus(`Playlist riordinate per tipo: ${plMigratedMoved} ${plMigratedMoved===1?"mezzo spostato":"mezzi spostati"} nella playlist giusta`);
   };
   $("#playlistsClose").onclick = ()=>$("#playlistsPanel").classList.add("closed");

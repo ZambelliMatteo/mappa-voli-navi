@@ -371,3 +371,17 @@ Nella scheda satellite, per stazioni e satelliti importanti già mappati a una v
   cambiare, alcuni bloccano il tracciamento e l'associazione non significa
   che la persona sia a bordo. Nessun dato privato: solo personaggi
   pubblici e mezzi già tracciati pubblicamente.
+
+## Build 20261230j — barra compatta e un pannello alla volta
+
+- **Barra superiore**: il conteggio categorie nascoste non è più testo
+  lungo "(4 nascoste)" che allargava il pulsante Filtri facendo
+  sovrapporre nome/contatore alle icone: ora è un badge numerico
+  compatto, il brand si restringe con ellissi e le icone restano
+  sempre toccabili a 360–430px.
+- **Regola dell'ultimo pannello**: una sola finestra aperta alla volta
+  tra Filtri, Impostazioni, Playlist, Condividi, Aggiungi a playlist e
+  scheda mezzo; aprirne una chiude le altre. Eccezione: la modale
+  rinomina/elimina playlist resta sopra il suo pannello. Chiudendo la
+  scheda per aprire un pannello, selezione/rotta/scia restano sulla
+  mappa.
