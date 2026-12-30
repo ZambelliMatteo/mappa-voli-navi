@@ -332,3 +332,7 @@ Foto aereo verificata: `loadFlightPhoto` è chiamata solo da `showFlight` all'ap
   ICAO di riserva), navi da bandiera MID MMSI, satelliti da paese/operatore
   noto per nome/gruppo. Nome paese in italiano, testo senza bandiere
   emoji; se non determinabile: "Paese non disponibile", niente inventato.
+
+## Build 20261230f — link stazioni e satelliti importanti
+
+Nella scheda satellite, per stazioni e satelliti importanti già mappati a una voce Wikipedia certa: link "Scheda su Wikipedia" e, dove verificato, link ufficiale (NASA per ISS/Hubble, ESA per Galileo, NOAA per NOAA/GOES/Suomi-NPP, EUMETSAT per Meteosat/MetOp, Copernicus per Sentinel, GPS.gov per GPS). Nessun link generico per i satelliti non mappati.

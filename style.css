@@ -387,3 +387,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .ship-photo figcaption,.sat-photo figcaption{font-size:11px;color:var(--muted);padding:5px 9px}
 .ship-photo figcaption a,.sat-photo figcaption a{color:var(--muted)}
 .photo-none{color:var(--muted);font-size:12.5px}
+
+/* Build 20261230f: link scheda satellite */
+.sat-links{margin:6px 0;font-size:13.5px}
+.sat-links a{color:#38d6e8;text-decoration:none;font-weight:600}
+.sat-links a:hover{text-decoration:underline}

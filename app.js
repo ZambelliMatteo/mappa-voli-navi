@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230e";
+const BUILD = "20261230f";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2635,16 +2635,16 @@ async function loadShipPhoto(s, token){
    voce certa; per gli altri placeholder onesto, nessuna ricerca
    generica che potrebbe mostrare il satellite sbagliato. */
 const satPhotoTitles = [
-  [/^ISS|ZARYA|NAUKA/, "International_Space_Station"],
-  [/HUBBLE/, "Hubble_Space_Telescope"],
+  [/^ISS|ZARYA|NAUKA/, "International_Space_Station", "Sito ufficiale NASA", "https://www.nasa.gov/international-space-station/"],
+  [/HUBBLE/, "Hubble_Space_Telescope", "Sito ufficiale NASA", "https://science.nasa.gov/mission/hubble/"],
   [/TIANGONG|TIANHE/, "Tiangong_space_station"],
-  [/NOAA/, "NOAA_(satellite)"],
-  [/GOES/, "Geostationary_Operational_Environmental_Satellite"],
-  [/METEOSAT|MSG/, "Meteosat"],
-  [/METOP/, "MetOp"],
-  [/SENTINEL-1/, "Sentinel-1"],[/SENTINEL-2/, "Sentinel-2"],[/SENTINEL-3/, "Sentinel-3"],
-  [/GALILEO|GSAT/, "Galileo_(satellite_navigation)"],
-  [/GPS|NAVSTAR/, "Global_Positioning_System"],
+  [/NOAA/, "NOAA_(satellite)", "Sito ufficiale NOAA", "https://www.noaa.gov/satellites"],
+  [/GOES/, "Geostationary_Operational_Environmental_Satellite", "Sito ufficiale NOAA", "https://www.noaa.gov/satellites"],
+  [/METEOSAT|MSG/, "Meteosat", "Sito ufficiale EUMETSAT", "https://www.eumetsat.int/"],
+  [/METOP/, "MetOp", "Sito ufficiale EUMETSAT", "https://www.eumetsat.int/"],
+  [/SENTINEL-1/, "Sentinel-1", "Sito ufficiale Copernicus", "https://sentinels.copernicus.eu/"],[/SENTINEL-2/, "Sentinel-2", "Sito ufficiale Copernicus", "https://sentinels.copernicus.eu/"],[/SENTINEL-3/, "Sentinel-3", "Sito ufficiale Copernicus", "https://sentinels.copernicus.eu/"],
+  [/GALILEO|GSAT/, "Galileo_(satellite_navigation)", "Sito ufficiale ESA", "https://www.esa.int/media/about-us/directorates/resilience-navigation-and-connectivity/navigation/galileo-satellite-navigation-constellation"],
+  [/GPS|NAVSTAR/, "Global_Positioning_System", "Sito ufficiale GPS.gov", "https://www.gps.gov/"],
   [/GLONASS/, "GLONASS"],
   [/BEIDOU/, "BeiDou"],
   [/IRIDIUM/, "Iridium_satellite_constellation"],
@@ -2656,8 +2656,19 @@ const satPhotoTitles = [
   [/FERMI/, "Fermi_Gamma-ray_Space_Telescope"],
   [/CHANDRA/, "Chandra_X-ray_Observatory"],
   [/ENVISAT/, "Envisat"],
-  [/SUOMI|JPSS/, "Suomi_NPP"]];
+  [/SUOMI|JPSS/, "Suomi_NPP", "Sito ufficiale NOAA", "https://www.noaa.gov/satellites"]];
 const satPhotoCache = new Map();
+/* Link scheda satellite (build 20261230f): solo satelliti importanti
+   gia mappati a una voce Wikipedia certa; link ufficiale solo dove
+   verificato (NASA/ESA/NOAA/EUMETSAT/Copernicus/GPS.gov, 2026-12-30). */
+function satLinksHtml(sat){
+  const hit=satPhotoTitles.find(([re])=>re.test(String(sat.name||"").toUpperCase()));
+  if(!hit) return "";
+  const wiki="https://en.wikipedia.org/wiki/"+hit[1];
+  let h=`<p class="sat-links"><a href="${esc(wiki)}" target="_blank" rel="noopener">Scheda su Wikipedia</a>`;
+  if(hit[2]&&hit[3]) h+=` · <a href="${esc(hit[3])}" target="_blank" rel="noopener">${esc(hit[2])}</a>`;
+  return h+"</p>";
+}
 async function loadSatPhoto(sat, token){
   const el=$("#satPhoto"); if(!el) return;
   const hit=satPhotoTitles.find(([re])=>re.test(String(sat.name||"").toUpperCase()));
@@ -2880,6 +2891,7 @@ function showSat(sat){
     <p>${esc(satCats[sat.category].label)} · NORAD ${esc(sat.norad)}</p>
     ${countryLine("Paese/operatore", satCountry(sat))}
     <div id="satPhoto"></div>
+    ${satLinksHtml(sat)}
     <p id="satLive"></p>
     ${distanceText(sat.lat, sat.lon)}
     <p><small>Orbita tratteggiata: giro completo stimato dagli elementi orbitali CelesTrak propagati nel browser. Cerchio: zona da cui è sopra l'orizzonte.</small></p>
