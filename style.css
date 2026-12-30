@@ -427,3 +427,27 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 /* Build 20261230k: icona WAVRadar nel brand (avatar account la sostituisce se impostato) */
 .account-initial{overflow:hidden;padding:0}
 .brand-icon{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}
+
+/* Build m: filtro Visibili bassa quota + nota Starlink */
+.filter-main{flex:1;min-width:0}
+.filter-note{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.4;text-align:left}
+.visible-box{margin-top:10px;text-align:left}
+#visibleFlightsBtn{border:1px solid var(--border);background:var(--chip);color:var(--text);border-radius:999px;padding:9px 14px;font-weight:800;cursor:pointer}
+#visibleFlightsBtn[aria-pressed="true"]{background:var(--accent);color:#1a1200;border-color:var(--accent)}
+.visible-head{margin:10px 0 4px;color:var(--muted);font-size:12px;line-height:1.4}
+.visible-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-top:1px solid var(--border);background:transparent;color:var(--text);padding:9px 2px;cursor:pointer}
+.visible-alt{flex:none;min-width:86px}
+.visible-alt strong{display:block;font-size:19px;line-height:1.05;color:var(--accent);font-variant-numeric:tabular-nums}
+.visible-alt span{font-size:11px;color:var(--muted)}
+.visible-main{flex:1;min-width:0}
+.visible-name{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.visible-meta{font-size:12px;color:var(--muted);line-height:1.35}
+.visible-empty{margin:8px 0;color:var(--muted);font-size:13px;line-height:1.45}
+
+/* Build m: legenda meteo mai tagliata, valori reali in area */
+.weather-legend{left:12px;right:12px;max-width:min(360px,calc(100vw - 24px));min-width:0;margin-left:auto;box-sizing:border-box}
+.legend-row{display:grid;grid-template-columns:76px minmax(64px,1fr) auto;align-items:center;gap:8px;white-space:normal}
+.legend-row>span:first-child{min-width:0}
+.legend-row>span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.legend-bar{min-width:64px}
+@media (max-width:430px){.legend-row{grid-template-columns:68px minmax(52px,1fr) auto;font-size:10.5px}}

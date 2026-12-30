@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230l";
+const BUILD = "20261230m";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -143,7 +143,8 @@ const satCats = {
   meteo:{label:"Meteo", color:"#38d6e8"},
   navigazione:{label:"Navigazione GPS", color:"#a78bfa"},
   osservazione:{label:"Osservazione/Scienza", color:"#2ee59d"},
-  comunicazione:{label:"Comunicazione", color:"#ffb02e"}
+  comunicazione:{label:"Comunicazione", color:"#ffb02e"},
+  starlink:{label:"Starlink (campione)", color:"#e879f9"}
 };
 
 /* --- Mezzi di personaggi famosi (build g) ---
@@ -205,6 +206,11 @@ function activeFromHidden(cats, hidden){
 const activeFlights = activeFromHidden(flightCats, hiddenFilters.voli);
 const activeShips = activeFromHidden(shipCats, hiddenFilters.navi);
 const activeSats = activeFromHidden(satCats, hiddenFilters.satelliti);
+/* Starlink (build m): spento di base, si scarica SOLO accendendo il
+   filtro (gruppo CelesTrak enorme). La scelta resta salvata. */
+try{ if(localStorage.getItem("waradar-starlink-on")!=="1") activeSats.delete("starlink"); }catch(e){ activeSats.delete("starlink"); }
+let visibleFlightsOnly = false;
+try{ visibleFlightsOnly = localStorage.getItem("waradar-visible-flights")==="1"; }catch(e){}
 function saveFilters(){
   try{
     localStorage.setItem(FILTERS_KEY, JSON.stringify({
@@ -585,7 +591,8 @@ function countInArea(respectFilters=true){
   const src = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
   const act = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
   for(const x of src)
-    if(inView(x.lat,x.lon,vb) && (!respectFilters || act.has(x.category))) n++;
+    if(inView(x.lat,x.lon,vb) && (!respectFilters || act.has(x.category))
+       && !(respectFilters && mode==="voli" && visibleFlightsOnly && !visibleFlightMetrics(x))) n++;
   return n;
 }
 async function loadFlights(signal){
@@ -1234,6 +1241,87 @@ function renderMarkers(force=false){
   };
   if(wait > 0){ clearTimeout(renderTimer); renderTimer = setTimeout(go, wait); } else go();
 }
+
+/* ---------- Filtro Visibili aerei: BASSA QUOTA (build m) ----------
+   Precisazione Matteo: "visibili" = soprattutto a bassa quota
+   (decollo/atterraggio/voli bassi), poi vicini e plausibilmente
+   visibili a occhio nudo. Criteri onesti: in volo (non a terra),
+   quota <= 3.000 m, distanza al suolo <= 60 km dal riferimento
+   (posizione utente, o centro mappa dichiarato se GPS assente),
+   elevazione >= 2°. Ordinamento: la quota pesa più della distanza
+   (1 km di distanza vale ~80 m di quota), così i più bassi e vicini
+   stanno in cima. Dimensione apparente stimata da apertura alare
+   tipica per categoria: è una stima, nuvole/luce decidono il resto. */
+function haversineKm(lat1,lon1,lat2,lon2){
+  const dLat=(lat2-lat1)*Math.PI/180, dLon=(lon2-lon1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return 12742*Math.asin(Math.min(1,Math.sqrt(a)));
+}
+function bearingTo(lat1,lon1,lat2,lon2){
+  const y=Math.sin((lon2-lon1)*Math.PI/180)*Math.cos(lat2*Math.PI/180);
+  const x=Math.cos(lat1*Math.PI/180)*Math.sin(lat2*Math.PI/180)
+        - Math.sin(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.cos((lon2-lon1)*Math.PI/180);
+  return (Math.atan2(y,x)*180/Math.PI+360)%360;
+}
+function cardinalIt(deg){
+  return ["N","NE","E","SE","S","SO","O","NO"][Math.round(((deg%360)+360)%360/45)%8];
+}
+function visibleReference(){
+  if(userLatLng) return {lat:userLatLng[0], lon:userLatLng[1], gps:true};
+  const c=map.getCenter(); return {lat:c.lat, lon:c.lng, gps:false};
+}
+const WINGSPAN_M = {linea:36, cargo:42, business:20, privato:11, elicotteri:13, alianti:16, droni:8, militari:20, altri:25};
+function visibleFlightMetrics(a, ref){
+  if(!a || a.alt_baro==="ground" || !Number.isFinite(a.alt_baro)) return null;
+  const altM = a.alt_baro*0.3048;
+  if(altM < 30 || altM > 3000) return null;              /* bassa quota */
+  const r = ref || visibleReference();
+  const groundKm = haversineKm(r.lat, r.lon, a.lat, a.lon);
+  if(groundKm > 60) return null;
+  const slantKm = Math.hypot(groundKm, altM/1000);
+  const elevDeg = Math.atan2(altM/1000, Math.max(groundKm,0.05))*180/Math.PI;
+  if(elevDeg < 2) return null;
+  const wing = WINGSPAN_M[a.category] || 25;
+  const apparentArcmin = wing/(slantKm*1000)*3438;
+  const score = altM + groundKm*80 + slantKm*10;          /* quota dominante */
+  return {altM, groundKm, slantKm, elevDeg, apparentArcmin,
+          bearing:bearingTo(r.lat,r.lon,a.lat,a.lon), score,
+          phase: altM<600 ? "molto basso" : altM<1500 ? "basso" : "bassa quota"};
+}
+function visibleFlightsRanked(){
+  const ref = visibleReference(), out=[];
+  for(const a of flights.values()){
+    if(!activeFlights.has(a.category)) continue;
+    const m = visibleFlightMetrics(a, ref);
+    if(m) out.push({a, m});
+  }
+  out.sort((x,y)=>x.m.score-y.m.score);
+  return out;
+}
+let visibleListAt = 0;
+function renderVisibleFlightsList(force=false){
+  const box=$("#visibleFlightsList"); if(!box) return;
+  if(!visibleFlightsOnly || mode!=="voli"){ box.hidden=true; return; }
+  if(!force && Date.now()-visibleListAt < 2500) return;
+  visibleListAt = Date.now();
+  const ref = visibleReference();
+  const ranked = visibleFlightsRanked().slice(0,12);
+  box.hidden = false;
+  const head = `<p class="visible-head">Aerei a <strong>bassa quota</strong> (max 3.000 m) entro 60 km da ${ref.gps ? "te (posizione GPS)" : "centro mappa (posizione GPS non disponibile)"}, più bassi e vicini per primi. Stima a occhio nudo: nuvole e luce possono nasconderli.</p>`;
+  if(!ranked.length){
+    box.innerHTML = head + `<p class="visible-empty">Nessun aereo a bassa quota visibile ora in quest'area. Avvicinati a un aeroporto o riprova tra qualche minuto.</p>`;
+    return;
+  }
+  box.innerHTML = head + ranked.map(({a,m})=>{
+    const name=(a.flight||a.r||a.hex||"Volo").trim();
+    return `<button type="button" class="visible-item" data-visible-hex="${esc(String(a.hex).toLowerCase())}">
+      <span class="visible-alt"><strong>${Math.round(m.altM).toLocaleString("it-IT")} m</strong><span>${esc(m.phase)}</span></span>
+      <span class="visible-main"><span class="visible-name">${esc(name)}</span>
+      <span class="visible-meta">${m.groundKm<10?m.groundKm.toFixed(1).replace(".",","):Math.round(m.groundKm)} km verso ${cardinalIt(m.bearing)} · elevazione ${Math.round(m.elevDeg)}° · dimensione apparente stimata ${m.apparentArcmin<1?"<1":Math.round(m.apparentArcmin)}′</span></span>
+    </button>`;
+  }).join("");
+}
+
 function drawVehicles(){
   const drawStart = performance.now();
   lastDrawAt = drawStart;
@@ -1262,6 +1350,8 @@ function drawVehicles(){
     diag.draw.canvasW = vehicleOverlay.canvas.width;
     diag.draw.canvasH = vehicleOverlay.canvas.height;
     const vis = [];
+    const visibleSet = (mode==="voli" && visibleFlightsOnly)
+      ? new Set(visibleFlightsRanked().map(v=>String(v.a.hex).toLowerCase())) : null;
     const source = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
     const active = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
     for(const it of source){
@@ -1270,15 +1360,17 @@ function drawVehicles(){
       if(mode==="satelliti" && !satCats[it.category]) continue;
       if(!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
       if(!inView(it.lat,it.lon,drawB)) continue;
+      const passesVisible = !visibleSet || visibleSet.has(String(it.hex).toLowerCase());
       if(inView(it.lat,it.lon,exactB)){
         catCounts[it.category] = (catCounts[it.category]||0)+1;
-        if(active.has(it.category)) exactCount++;
+        if(active.has(it.category) && passesVisible) exactCount++;
       }
-      if(active.has(it.category)) vis.push(it);
+      if(active.has(it.category) && passesVisible) vis.push(it);
     }
     /* Contatore PRIMA delle sagome, stessa fonte di verità dello stato:
        mai 0 in alto se in area ci sono mezzi. */
     maybeUpdateCounts(exactCount, catCounts);
+    if(mode==="voli") renderVisibleFlightsList();
     if(mode!=="satelliti"){
       try{ for(const it of vis) recordTrail(mode==="voli"?"flight":"ship",
         mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon); }catch(e){}
@@ -1407,6 +1499,48 @@ function scaleColor(stops, v){
   }
   return stops[stops.length-1][1];
 }
+function fillWeatherGaps(values, cols, rows){
+  /* Buchi da blocchi falliti riempiti dal vicino più prossimo: niente
+     rettangoli trasparenti dentro le zone meteo. */
+  const out=values.map(v=>v?{...v}:null);
+  for(let i=0;i<out.length;i++){
+    if(out[i] && Number.isFinite(out[i].temp)) continue;
+    const col=i%cols, row=Math.floor(i/cols); let best=null,bd=1e9;
+    for(let j=0;j<values.length;j++){
+      if(!values[j] || !Number.isFinite(values[j].temp)) continue;
+      const d=Math.abs(j%cols-col)+Math.abs(Math.floor(j/cols)-row);
+      if(d<bd){bd=d;best=values[j];}
+    }
+    if(best) out[i]={...best, ...(out[i]||{}),
+      temp:Number.isFinite(out[i]?.temp)?out[i].temp:best.temp,
+      wind:Number.isFinite(out[i]?.wind)?out[i].wind:best.wind,
+      windDir:Number.isFinite(out[i]?.windDir)?out[i].windDir:best.windDir};
+  }
+  return out.map(v=>v||{temp:NaN,rain:0,snow:0,wind:NaN,windDir:NaN});
+}
+function weatherStats(values){
+  const temps=values.map(v=>v.temp).filter(Number.isFinite);
+  const winds=values.map(v=>v.wind).filter(Number.isFinite);
+  const rains=values.map(v=>v.rain||0), snows=values.map(v=>v.snow||0);
+  return {tempMin:temps.length?Math.min(...temps):NaN, tempMax:temps.length?Math.max(...temps):NaN,
+    windMax:winds.length?Math.max(...winds):NaN,
+    rainMax:Math.max(0,...rains), snowMax:Math.max(0,...snows)};
+}
+function drawWeatherCover(ctx, comp, dx, dy, dw, dh, size){
+  /* Copertura TOTALE schermo: bordi del composite replicati fino ai
+     margini (estrapolazione del colore di bordo), mai il rettangolo
+     parziale che non copriva la vista. */
+  const W=comp.width, H=comp.height;
+  ctx.drawImage(comp, dx, dy, dw, dh);
+  if(dx>0) ctx.drawImage(comp, 0,0,1,H, 0,dy, dx,dh);
+  if(dx+dw<size.x) ctx.drawImage(comp, W-1,0,1,H, dx+dw,dy, size.x-(dx+dw),dh);
+  if(dy>0) ctx.drawImage(comp, 0,0,W,1, dx,0, dw,dy);
+  if(dy+dh<size.y) ctx.drawImage(comp, 0,H-1,W,1, dx,dy+dh, dw,size.y-(dy+dh));
+  if(dx>0 && dy>0) ctx.drawImage(comp, 0,0,1,1, 0,0, dx,dy);
+  if(dx+dw<size.x && dy>0) ctx.drawImage(comp, W-1,0,1,1, dx+dw,0, size.x-(dx+dw),dy);
+  if(dx>0 && dy+dh<size.y) ctx.drawImage(comp, 0,H-1,1,1, 0,dy+dh, dx,size.y-(dy+dh));
+  if(dx+dw<size.x && dy+dh<size.y) ctx.drawImage(comp, W-1,H-1,1,1, dx+dw,dy+dh, size.x-(dx+dw),size.y-(dy+dh));
+}
 function drawWeather(){
   sizeOverlays();
   const {ctx} = weatherOverlay;
@@ -1428,7 +1562,7 @@ function drawWeather(){
   const layers = [];
   if(weatherOn.has("temp")) layers.push(["temp", v=>{
     if(!Number.isFinite(v.temp)) return null;
-    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],118];
+    const c = scaleColor(tempStops, v.temp); return [c[0],c[1],c[2],152];
   }]);
   if(weatherOn.has("wind")) layers.push(["wind", v=>{
     if(!Number.isFinite(v.wind)) return null;
@@ -1451,11 +1585,11 @@ function drawWeather(){
   if(weatherData.compositeKey !== compKey){
     if(!weatherData.rendered) weatherData.rendered = {};
     const comp = document.createElement("canvas");
-    comp.width = cols*8; comp.height = rows*8;
+    comp.width = cols*10; comp.height = rows*10;
     const cctx = comp.getContext("2d");
     cctx.imageSmoothingEnabled = true;
     cctx.imageSmoothingQuality = "high";
-    try{ cctx.filter = "blur(4px)"; }catch(e){}
+    try{ cctx.filter = "blur(5px)"; }catch(e){}
     for(const [name, colorOf] of layers){
     let small = weatherData.rendered[name];
     if(!small){
@@ -1481,8 +1615,36 @@ function drawWeather(){
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  /* Mezza cella di margine: i valori sono ai centri cella. */
-  ctx.drawImage(weatherData.composite, nw.x-cellW/2, nw.y-cellH/2, (se.x-nw.x)+cellW, (se.y-nw.y)+cellH);
+  /* Mezza cella di margine: i valori sono ai centri cella. Copertura
+     totale schermo con bordi replicati: niente rettangolo parziale. */
+  drawWeatherCover(ctx, weatherData.composite, nw.x-cellW/2, nw.y-cellH/2,
+    (se.x-nw.x)+cellW, (se.y-nw.y)+cellH, size);
+  /* Direzione vento: poche frecce piccole e chiare (verso dove soffia),
+     solo se le celle sono abbastanza grandi da non confondere. */
+  if(weatherOn.has("wind") && cellW>30 && cellH>24){
+    ctx.save();
+    ctx.strokeStyle="rgba(255,255,255,.62)"; ctx.fillStyle="rgba(255,255,255,.62)";
+    ctx.lineWidth=1.6; ctx.lineCap="round";
+    let arrows=0;
+    for(let j=0;j<rows && arrows<130;j+=2) for(let i=0;i<cols && arrows<130;i+=2){
+      const v=values[j*cols+i];
+      if(!v || !Number.isFinite(v.windDir) || !(v.wind>=4)) continue;
+      const x=nw.x+(i+.5)*cellW, y=se.y-(j+.5)*cellH;
+      if(x<8||y<8||x>size.x-8||y>size.y-8) continue;
+      const toward=(v.windDir+180)*Math.PI/180; /* direzione meteo = da dove viene */
+      const len=clamp(7+v.wind*0.16,8,17);
+      const dx=Math.sin(toward)*len, dy=-Math.cos(toward)*len;
+      ctx.beginPath(); ctx.moveTo(x-dx/2,y-dy/2); ctx.lineTo(x+dx/2,y+dy/2); ctx.stroke();
+      const hx=x+dx/2, hy=y+dy/2, a=Math.atan2(dy,dx);
+      ctx.beginPath();
+      ctx.moveTo(hx,hy);
+      ctx.lineTo(hx-5*Math.cos(a-.45), hy-5*Math.sin(a-.45));
+      ctx.lineTo(hx-5*Math.cos(a+.45), hy-5*Math.sin(a+.45));
+      ctx.closePath(); ctx.fill();
+      arrows++;
+    }
+    ctx.restore();
+  }
 }
 let weatherCtl = null, weatherGen = 0;
 async function loadWeather(){
@@ -1492,8 +1654,10 @@ async function loadWeather(){
   const gen = ++weatherGen, signal = weatherCtl.signal;
   $("#weatherStatus").textContent="carico…";
   const b=map.getBounds(), z=map.getZoom();
-  const cols = z<=2?28 : z<=4?26 : z<=6?22 : 16;
-  const rows = z<=2?16 : z<=4?16 : 13;
+  /* Griglia più fitta (build m): precisione dove serve, cache 10 min
+     per blocco e coordinate arrotondate per riuso tra spostamenti. */
+  const cols = z<=2?32 : z<=4?30 : z<=6?26 : 22;
+  const rows = z<=2?19 : z<=4?19 : z<=6?17 : 15;
   /* Coordinate sempre valide per Open-Meteo: lat entro ±80 (oltre i
      poli il modello non ha dati utili), lon normalizzata in [-180,180]
      anche se la vista mondiale supera l'antimeridiano. */
@@ -1521,14 +1685,14 @@ async function loadWeather(){
      spezzati a metà + zone parziali; "non disponibile" solo a zero. */
   const fetchChunk = chunk => {
     const lat=chunk.map(p=>p[0].toFixed(2)).join(","), lon=chunk.map(p=>p[1].toFixed(2)).join(",");
-    return fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m&timezone=GMT`,25000,signal,600000);
+    return fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,rain,snowfall,wind_speed_10m,wind_direction_10m&timezone=GMT`,25000,signal,600000);
   };
   const values = new Array(points.length).fill(null);
   let okBlocks = 0, totalBlocks = 0;
   async function runChunks(list){
-    for(let i=0;i<list.length;i+=2){
+    for(let i=0;i<list.length;i+=3){
       if(signal.aborted) return;
-      const batch = list.slice(i,i+2);
+      const batch = list.slice(i,i+3);
       const settled = await Promise.allSettled(batch.map(c=>fetchChunk(c.pts)));
       const retry = [];
       settled.forEach((res,k)=>{
@@ -1538,7 +1702,7 @@ async function loadWeather(){
           arr.forEach((r,j)=>{ const c=(r&&r.current)||{};
             values[start+j] = {temp:c.temperature_2m,
               rain:Math.max(c.rain||0,(c.precipitation||0)-(c.snowfall||0)),
-              snow:c.snowfall||0, wind:c.wind_speed_10m}; });
+              snow:c.snowfall||0, wind:c.wind_speed_10m, windDir:c.wind_direction_10m}; });
           okBlocks++;
         } else if(pts.length > 12){
           const half = Math.ceil(pts.length/2);
@@ -1549,16 +1713,17 @@ async function loadWeather(){
     }
   }
   const chunks=[];
-  for(let i=0;i<points.length;i+=42) chunks.push({start:i, pts:points.slice(i,i+42)});
+  for(let i=0;i<points.length;i+=60) chunks.push({start:i, pts:points.slice(i,i+60)});
   totalBlocks = chunks.length;
   await runChunks(chunks);
   if(gen !== weatherGen || signal.aborted) return; /* vista cambiata: scarta */
   const got = values.filter(Boolean).length;
   if(!got){ $("#weatherStatus").textContent="meteo non disponibile"; return; }
+  const filled = fillWeatherGaps(values, cols, rows);
   weatherData = {cols, rows, zoom:z, bounds:{south,north,west,east},
-    values: values.map(v=>v||{temp:NaN,rain:0,snow:0,wind:NaN})};
+    values: filled, stats: weatherStats(filled), fetchedAt: Date.now()};
   drawWeather();
-  $("#weatherStatus").textContent = got < points.length ? "Open-Meteo (parziale)" : "Open-Meteo";
+  $("#weatherStatus").textContent = `Open-Meteo · griglia ${cols}×${rows}` + (got < points.length ? " · parziale interpolato" : "");
   renderWeatherLegend();
 }
 function gradientCss(stops, alpha=false){
@@ -1569,10 +1734,12 @@ function gradientCss(stops, alpha=false){
   }).join(",")})`;
 }
 function renderWeatherLegend(){
-  const parts=[];
-  if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>-25°…42°C</span></div>`);
-  if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>0…90 km/h</span></div>`);
-  if(weatherOn.has("rain")) parts.push(`<div class="legend-row"><span>${icon("rain","ic-sm")}Pioggia</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(125,211,252,.45),rgba(35,121,252,1))"></div><span>debole…forte · bianco=neve</span></div>`);
+  const parts=[], st=weatherData?.stats;
+  const fmt=(v,d=0)=>Number.isFinite(v)?v.toFixed(d).replace(".",","):"—";
+  if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>${st?fmt(st.tempMin)+"…"+fmt(st.tempMax)+"°C in area":"-25…42°C"}</span></div>`);
+  if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>${st?"max "+fmt(st.windMax)+" km/h · frecce=direzione":"0…90 km/h"}</span></div>`);
+  if(weatherOn.has("rain")) parts.push(`<div class="legend-row"><span>${icon("rain","ic-sm")}Pioggia</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(125,211,252,.45),rgba(35,121,252,1))"></div><span>${st?"max "+fmt(st.rainMax,1)+" mm/h":"debole…forte"}</span></div>`);
+  if(weatherOn.has("rain") && st && st.snowMax>0) parts.push(`<div class="legend-row"><span>Neve</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(240,249,255,.55),#ffffff)"></div><span>max ${fmt(st.snowMax,1)} cm/h · bianco</span></div>`);
   $("#weatherLegend").innerHTML = parts.join("");
   $("#weatherLegend").hidden = !parts.length;
 }
@@ -1580,7 +1747,7 @@ function scheduleWeather(delay=500){ clearTimeout(weatherTimer); weatherTimer=se
 function weatherNeedsReload(){
   if(!weatherOn.size) return false;
   if(!weatherData) return true;
-  if(Math.abs(map.getZoom()-weatherData.zoom) >= 2) return true;
+  if(Math.abs(map.getZoom()-weatherData.zoom) >= 1) return true;
   const b = map.getBounds(), wb = weatherData.bounds, c = map.getCenter();
   const shift = 360*Math.round((c.lng-(wb.west+wb.east)/2)/360);
   if(wb.east-wb.west >= 358) return false; /* già copertura mondiale */
@@ -1603,13 +1770,40 @@ function makeChips(el, cats, active, kind){
     const b=document.createElement("button"); b.type="button"; b.dataset.kind=kind; b.dataset.key=key;
     b.innerHTML=`<span class="dot" style="background:${cat.color}"></span>${cat.label}<span class="count" id="count-${kind}-${key}">0</span>`;
     b.classList.toggle("off",!active.has(key));
-    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); saveFilters(); updateHidden(); forceNextCount=true; renderMarkers(true); };
+    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); saveFilters(); updateHidden(); forceNextCount=true; renderMarkers(true);
+      if(kind==="sat" && key==="starlink"){
+        try{ localStorage.setItem("waradar-starlink-on", active.has(key)?"1":"0"); }catch(e){}
+        if(active.has(key)) loadStarlink(); else setStatus("Filtro Starlink spento: campione nascosto, nessun aggiornamento Starlink");
+      } };
     el.appendChild(b);
   }
 }
 makeChips($("#flightFilters"), flightCats, activeFlights, "flight");
 makeChips($("#shipFilters"), shipCats, activeShips, "ship");
 makeChips($("#satFilters"), satCats, activeSats, "sat");
+/* Filtro Visibili (build m): bassa quota prima di tutto. */
+function syncVisibleFlightsBtn(){
+  const b=$("#visibleFlightsBtn"); if(!b) return;
+  b.setAttribute("aria-pressed", String(visibleFlightsOnly));
+  b.textContent = visibleFlightsOnly ? "Visibili ora · bassa quota (attivo)" : "Visibili ora · bassa quota";
+}
+$("#visibleFlightsBtn").onclick=()=>{
+  visibleFlightsOnly = !visibleFlightsOnly;
+  try{ localStorage.setItem("waradar-visible-flights", visibleFlightsOnly?"1":"0"); }catch(e){}
+  syncVisibleFlightsBtn();
+  if(visibleFlightsOnly){
+    if(userLatLng){ map.setView(userLatLng, Math.max(map.getZoom(),9)); }
+    else { locate(false); setStatus("Posizione non ancora disponibile: uso il centro mappa come riferimento per i Visibili"); }
+    scheduleRefresh(0);
+  }
+  forceNextCount=true; renderMarkers(true); renderVisibleFlightsList(true);
+};
+syncVisibleFlightsBtn();
+$("#visibleFlightsList").addEventListener("click", e=>{
+  const btn=e.target.closest("[data-visible-hex]"); if(!btn) return;
+  const a=flights.get(btn.dataset.visibleHex); if(!a) return;
+  map.setView([a.lat,a.lon], Math.max(map.getZoom(),10)); showFlight(a);
+});
 const panel=$("#panel"), filtersBtn=$("#filtersBtn");
 function setPanel(open){ if(open) openOnlyPanel("panel"); else { panel.classList.add("closed"); syncPanelAria(); } }
 setPanel(window.innerWidth >= 760);
@@ -1627,7 +1821,7 @@ document.querySelector("#diagResetFilters").onclick=()=>{
 function updateHidden(){
   const hidden = mode==="voli" ? Object.keys(flightCats).length-activeFlights.size
     : mode==="navi" ? Object.keys(shipCats).length-activeShips.size
-    : Object.keys(satCats).length-activeSats.size;
+    : Object.keys(satCats).filter(k=>k!=="starlink" && !activeSats.has(k)).length;
   $("#hiddenCount").textContent=hidden?String(hidden):"";
   filtersBtn.setAttribute("aria-label", hidden?`Filtri, ${hidden} categorie nascoste`:"Filtri");
   filtersBtn.title = hidden?`Filtri (${hidden} categorie nascoste)`:"Filtri";
@@ -2382,11 +2576,12 @@ function resetFilters(reason){
      Solo azione esplicita dell'utente dal pulsante in Filtri. */
   if(reason !== "manuale") return false;
   const act = activeSet(), cats = catsSet();
-  const hidden = Object.keys(cats).length - act.size;
+  const keys = Object.keys(cats).filter(k=>k!=="starlink"); /* Starlink solo su accensione esplicita */
+  const hidden = keys.filter(k=>!act.has(k)).length;
   if(!hidden) return false;
-  for(const k of Object.keys(cats)) act.add(k);
+  for(const k of keys) act.add(k);
   document.querySelectorAll("#flightFilters button,#shipFilters button,#satFilters button")
-    .forEach(b=>b.classList.remove("off"));
+    .forEach(b=>{ if(b.dataset.key!=="starlink") b.classList.remove("off"); });
   saveFilters(); updateHidden(); forceNextCount = true; renderMarkers(true);
   setStatus(`Filtri azzerati (${hidden} categorie erano nascoste): mostro tutti i mezzi`);
   return true;
@@ -2529,6 +2724,7 @@ map.on("moveend zoomend", ()=>{ zooming = false;
   clearTimeout(gestureEndTimer);
   gestureEndTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(true); }, 400);
   scheduleRefresh(700);          /* nuovi dati solo quando smetti di muoverti */
+  if(mode==="satelliti" && activeSats.has("starlink")) maybeResampleStarlink();
   if(weatherNeedsReload()) scheduleWeather(400);
 });
 document.addEventListener("visibilitychange", ()=>{
@@ -2582,6 +2778,7 @@ function locate(center=false){
       userCircle=L.circle(userLatLng,{renderer:canvasRenderer,radius:pos.coords.accuracy||0,color:"#2f8cff",weight:1,fillOpacity:.08}).addTo(map);
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
     if(center){ map.setView(userLatLng,Math.max(map.getZoom(),9)); center=false; }
+    if(visibleFlightsOnly) renderVisibleFlightsList(true);
   },err=>setStatus("Posizione non disponibile: controlla il permesso"),
   {enableHighAccuracy:false,maximumAge:30000,timeout:15000});
 }
@@ -2772,6 +2969,7 @@ function satCountry(sat){
   if(/GLONASS|COSMOS.*GLONASS/.test(n)) return "Russia";
   if(/BEIDOU|BDS/.test(n)) return "Cina";
   if(/GPS|NAVSTAR/.test(n)) return "Stati Uniti";
+  if(/STARLINK/.test(n)) return "Stati Uniti (SpaceX)";
   if(/IRIDIUM/.test(n)) return "Stati Uniti";
   if(/INTELSAT/.test(n)) return "Lussemburgo (Intelsat)";
   if(/SPIRE|LEMUR/.test(n)) return "Stati Uniti";
@@ -2846,6 +3044,7 @@ const satPhotoTitles = [
   [/GPS|NAVSTAR/, "Global_Positioning_System", "Sito ufficiale GPS.gov", "https://www.gps.gov/"],
   [/GLONASS/, "GLONASS"],
   [/BEIDOU/, "BeiDou"],
+  [/STARLINK/, "Starlink", "Sito ufficiale Starlink", "https://www.starlink.com/"],
   [/IRIDIUM/, "Iridium_satellite_constellation"],
   [/INTELSAT/, "Intelsat"],
   [/HIMAWARI/, "Himawari_8"],
@@ -2920,6 +3119,12 @@ function drawSatShape(ctx, cat, s, color){
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.arc(0,u*.75,u*.3,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
     ctx.beginPath(); ctx.arc(0,u*.75,u*.52,0.2*Math.PI,0.8*Math.PI); ctx.stroke();
+  } else if(cat === "starlink"){ /* Starlink: pannello piatto lungo */
+    ctx.beginPath(); ctx.rect(-u*1.05,-u*.34,u*2.1,u*.68); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "rgba(2,8,18,.55)"; ctx.lineWidth = .8;
+    for(let i=1;i<6;i++){ const x=-u*1.05+u*2.1*i/6; ctx.beginPath(); ctx.moveTo(x,-u*.34); ctx.lineTo(x,u*.34); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(-u*1.05,0); ctx.lineTo(u*1.05,0); ctx.stroke();
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(0,0,u*.16,0,7); ctx.fill();
   } else if(cat === "comunicazione"){ /* comunicazione: parabola grande */
     panel(-1,-.42); panel(.42,1);
     ctx.beginPath(); ctx.rect(-u*.34,-u*.34,u*.68,u*.68); ctx.fill(); ctx.stroke();
@@ -2986,6 +3191,134 @@ function satHeading(el, date){
   const p1 = propagateSat(el, date), p2 = propagateSat(el, new Date(date.getTime()+30000));
   return bearingDeg(p1.lat, p1.lon, p2.lat, p2.lon);
 }
+
+/* ---------- Starlink campione (build m) ----------
+   Il gruppo CelesTrak starlink completo è enorme (migliaia di oggetti,
+   MB di elementi): scaricato SOLO accendendo il filtro, in CSV leggero,
+   mai all'avvio. In mappa resta un CAMPIONE limitato: i più vicini
+   alla vista/posizione + una selezione distribuita nel mondo (cap
+   telefono). Elementi del campione in cache localStorage 2 h
+   (rispetta il ciclo di aggiornamento CelesTrak). Dichiarato in UI:
+   non è tutta la costellazione. */
+const STARLINK_CAP_NEAR = 350, STARLINK_CAP_GLOBAL = 250;
+let starlinkElements = null, starlinkLoadedAt = 0, starlinkLoading = null;
+let starlinkSampleRef = null, starlinkTotal = 0;
+function parseStarlinkCsv(text){
+  const lines=String(text||"").trim().split(/\r?\n/);
+  if(lines.length<2) return [];
+  const head=lines[0].split(",").map(h=>h.trim());
+  const idx={}; head.forEach((h,i)=>idx[h]=i);
+  const need=["OBJECT_NAME","EPOCH","MEAN_MOTION","ECCENTRICITY","INCLINATION","RA_OF_ASC_NODE","ARG_OF_PERICENTER","MEAN_ANOMALY","NORAD_CAT_ID"];
+  if(need.some(k=>idx[k]===undefined)) return [];
+  const out=[];
+  for(let i=1;i<lines.length;i++){
+    const c=lines[i].split(",");
+    const el={OBJECT_NAME:(c[idx.OBJECT_NAME]||"STARLINK").trim(), EPOCH:c[idx.EPOCH],
+      MEAN_MOTION:+c[idx.MEAN_MOTION], ECCENTRICITY:+c[idx.ECCENTRICITY],
+      INCLINATION:+c[idx.INCLINATION], RA_OF_ASC_NODE:+c[idx.RA_OF_ASC_NODE],
+      ARG_OF_PERICENTER:+c[idx.ARG_OF_PERICENTER], MEAN_ANOMALY:+c[idx.MEAN_ANOMALY],
+      NORAD_CAT_ID:+c[idx.NORAD_CAT_ID]};
+    if(el.NORAD_CAT_ID && el.MEAN_MOTION) out.push(el);
+  }
+  return out;
+}
+function sampleStarlink(scored, nearCap=STARLINK_CAP_NEAR, globalCap=STARLINK_CAP_GLOBAL){
+  /* scored: [{el, distKm, hash}] -> vicini + distribuiti stabili. */
+  const byDist=[...scored].sort((a,b)=>a.distKm-b.distKm);
+  const chosen=new Map();
+  for(const x of byDist.slice(0,nearCap)) chosen.set(String(x.el.NORAD_CAT_ID), x);
+  const rest=byDist.slice(nearCap).sort((a,b)=>a.hash-b.hash);
+  const step=Math.max(1, Math.floor(rest.length/Math.max(1,globalCap)));
+  for(let i=0;i<rest.length && chosen.size<nearCap+globalCap;i+=step)
+    chosen.set(String(rest[i].el.NORAD_CAT_ID), rest[i]);
+  return [...chosen.values()];
+}
+function starlinkShell(sat){
+  const inc=sat.el ? Number(sat.el.INCLINATION) : NaN;
+  const alt=Math.round(sat.altKm||550);
+  const shell = !Number.isFinite(inc) ? "" :
+    inc>96 ? "guscio polare" : inc>65 ? "guscio inclinato ~70°" :
+    inc>50 ? "guscio principale ~53°" : "guscio a bassa inclinazione";
+  return `Starlink SpaceX${shell?` · ${shell}`:""} · quota ~${alt} km`;
+}
+function applyStarlinkSample(){
+  if(!starlinkElements?.length) return 0;
+  const ref = userLatLng ? {lat:userLatLng[0], lon:userLatLng[1]}
+    : {lat:map.getCenter().lat, lon:map.getCenter().lng};
+  starlinkSampleRef = ref;
+  const now=new Date(), scored=[];
+  for(const el of starlinkElements){
+    try{
+      const p=propagateSat(el, now);
+      scored.push({el, p, distKm:haversineKm(ref.lat,ref.lon,p.lat,p.lon),
+                   hash:stableHash(String(el.NORAD_CAT_ID))});
+    }catch(e){}
+  }
+  const sample=sampleStarlink(scored);
+  const keepSelected = selected?.kind==="sat" ? satellites.get(selected.id) : null;
+  for(const [id,sat] of [...satellites.entries()])
+    if(sat.category==="starlink") satellites.delete(id);
+  for(const {el,p} of sample){
+    satellites.set(String(el.NORAD_CAT_ID), {norad:el.NORAD_CAT_ID,
+      name:(el.OBJECT_NAME||"STARLINK").trim(), category:"starlink", el,
+      lat:p.lat, lon:p.lon, altKm:p.altKm, velKmh:p.velKmh, periodMin:p.periodMin,
+      heading:0, seenAt:Date.now(), _h:stableHash(String(el.NORAD_CAT_ID))});
+  }
+  if(keepSelected?.category==="starlink" && !satellites.has(String(keepSelected.norad)))
+    satellites.set(String(keepSelected.norad), keepSelected);
+  updateSatPositions();
+  return sample.length;
+}
+function maybeResampleStarlink(){
+  if(!starlinkElements?.length || !starlinkSampleRef) return;
+  const c=map.getCenter();
+  if(haversineKm(starlinkSampleRef.lat,starlinkSampleRef.lon,c.lat,c.lng) > 1800){
+    applyStarlinkSample(); renderMarkers(true);
+  }
+}
+async function loadStarlink(){
+  if(!activeSats.has("starlink")) return;
+  if(starlinkLoading) return starlinkLoading;
+  starlinkLoading=(async()=>{
+    const fresh = starlinkElements?.length && Date.now()-starlinkLoadedAt < 2*3600*1000;
+    if(!fresh){
+      /* Campione in cache locale: riapertura istantanea senza riscaricare. */
+      try{
+        const cached=JSON.parse(localStorage.getItem("waradar-starlink-sample")||"null");
+        if(cached && Date.now()-cached.t < 2*3600*1000 && Array.isArray(cached.items) && cached.items.length){
+          starlinkElements=cached.items; starlinkTotal=cached.total||cached.items.length;
+          starlinkLoadedAt=cached.t;
+        }
+      }catch(e){}
+    }
+    if(!(starlinkElements?.length && Date.now()-starlinkLoadedAt < 2*3600*1000)){
+      setStatus("Caricamento Starlink (campione): scarico gli elementi CelesTrak…");
+      try{
+        const text=await fetchText("https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=csv", 45000);
+        const els=parseStarlinkCsv(text);
+        if(!els.length) throw new Error("elementi Starlink vuoti");
+        starlinkElements=els; starlinkTotal=els.length; starlinkLoadedAt=Date.now();
+        diag.sources.set("CelesTrak Starlink",{lastOkAt:Date.now(),count:els.length});
+      }catch(e){
+        diag.sources.set("CelesTrak Starlink",{lastErrAt:Date.now(),lastErr:String(e?.message||e).slice(0,60)});
+        setStatus("Starlink non disponibile al momento: fonte CelesTrak non raggiungibile, riprova più tardi");
+        renderDiagnostics(); return;
+      }
+    }
+    const n=applyStarlinkSample();
+    /* Cache solo il campione tenuto in mappa (leggero), non tutto il gruppo. */
+    try{
+      const items=[...satellites.values()].filter(x=>x.category==="starlink").map(x=>x.el);
+      localStorage.setItem("waradar-starlink-sample",
+        JSON.stringify({t:starlinkLoadedAt,total:starlinkTotal,items}));
+    }catch(e){}
+    renderMarkers(true);
+    setStatus(`Starlink: campione di ${n} satelliti (vicini alla vista + distribuiti nel mondo) su ${starlinkTotal.toLocaleString("it-IT")} nella costellazione`);
+    renderDiagnostics();
+  })();
+  try{ return await starlinkLoading; } finally{ starlinkLoading=null; }
+}
+
 async function loadSatellites(){
   if(satLoaded) return true;
   if(satLoading) return satLoading;
@@ -3004,7 +3337,9 @@ async function loadSatellites(){
       if(!Object.keys(groups).length) groups = null;
       else try{ localStorage.setItem("waradar-sat-elements-y", JSON.stringify({t:Date.now(), groups})); }catch(e){}
     }
+    const keptStarlink=[...satellites.values()].filter(s=>s.category==="starlink");
     satellites.clear();
+    for(const s of keptStarlink) satellites.set(String(s.norad), s);
     if(groups){
       for(const g of SAT_GROUPS) for(const el of groups[g.group]||[]){
         if(!el.NORAD_CAT_ID || !el.MEAN_MOTION) continue;
@@ -3028,6 +3363,8 @@ async function refreshIssLive(){
 function updateSatPositions(){
   const now = new Date();
   for(const sat of satellites.values()){
+    if(!sat.el) continue;
+    if(sat.category==="starlink" && !activeSats.has("starlink")) continue;
     const p = propagateSat(sat.el, now);
     sat.lat = p.lat; sat.lon = p.lon; sat.altKm = p.altKm; sat.velKmh = p.velKmh;
     sat.periodMin = p.periodMin; sat.heading = satHeading(sat.el, now); sat.seenAt = Date.now();
@@ -3044,6 +3381,7 @@ function updateSatPositions(){
 async function refreshSatellites(){
   setStatus("Caricamento satelliti…");
   const ok = await loadSatellites();
+  if(activeSats.has("starlink")) loadStarlink();
   refreshIssLive();
   updateSatPositions();
   renderMarkers(true);
@@ -3089,6 +3427,7 @@ function showSat(sat){
   $("#detailBody").innerHTML = `<h2>${icon("satellite","ic-detail sat")}${esc(sat.name)}</h2>
     <p>${esc(satCats[sat.category].label)} · NORAD ${esc(sat.norad)}</p>
     ${countryLine("Paese/operatore", satCountry(sat))}
+    ${sat.category==="starlink" ? `<p>Tipo: <strong>${esc(starlinkShell(sat))}</strong><br><small>Campione Starlink limitato (vicini alla vista + distribuiti nel mondo), non tutta la costellazione. La versione esatta (V1/V1.5/V2 Mini/Direct to Cell) non è distinguibile dal nome e dagli elementi pubblici.</small></p>` : ""}
     <div id="satPhoto"></div>
     ${satLinksHtml(sat)}
     <p id="satLive"></p>

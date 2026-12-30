@@ -4,6 +4,35 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230m — filtro Starlink e aerei Visibili a bassa quota
+
+- **Starlink (campione)**: nuova categoria satelliti, **spenta di base**.
+  Accendendola scarica gli elementi CelesTrak del gruppo Starlink in CSV
+  leggero (solo allora, mai all'avvio) e mostra un **campione limitato**
+  (max ~600: i più vicini alla vista/posizione più una selezione
+  distribuita nel mondo), non tutta la costellazione di migliaia di
+  satelliti. Campione in cache locale 2 ore; spostandosi molto il
+  campione si ri-centra. In scheda: paese Stati Uniti (SpaceX), guscio
+  orbitale da inclinazione/quota, foto/link Wikipedia e sito ufficiale.
+  Limite onesto: la versione esatta (V1/V1.5/V2 Mini/Direct to Cell)
+  non è distinguibile dal nome e dagli elementi pubblici.
+- **Meteo Vento/Pioggia/Temp. rifatto**: copertura totale dello
+  schermo senza rettangolo parziale (bordi estrapolati), griglia
+  Open-Meteo più fitta con cache, buchi interpolati dal vicino,
+  direzione vento con poche frecce chiare, pioggia e neve distinte,
+  legenda mai tagliata con valori reali in area (min/max temperatura,
+  vento max, pioggia/neve max). Prestazioni: composite unico a bassa
+  risoluzione, nessun blur a pieno schermo.
+- **Visibili ora · bassa quota** (Voli): filtro speciale per gli aerei
+  **a bassa quota** (decollo/atterraggio/voli bassi): in volo, quota
+  max 3.000 m, entro 60 km dalla posizione GPS (o dal centro mappa,
+  dichiarato, se il GPS non è disponibile), elevazione almeno 2°.
+  Lista "Visibili ora" ordinata con **quota ben visibile**, distanza,
+  direzione cardinale, elevazione e dimensione apparente stimata;
+  la quota pesa più della distanza, così i più bassi e vicini stanno
+  in cima. Tocco su una riga centra l'aereo e apre la scheda. Stima a
+  occhio nudo: nuvole e luce possono nasconderli comunque.
+
 ## Build 20261230l — app installabile (PWA): link e QR nell'app
 
 Richiesta di Matteo: inquadrando un QR o aprendo un link WAVRadar, se l'app è sulla Home deve aprirsi l'app installata, non il browser; senza app, il browser. Implementato il massimo possibile per una PWA su GitHub Pages: manifest completo (`id`, `scope`, `start_url`, `display: standalone`, icone `any` + `maskable` 192/512, scorciatoie Voli/Navi/Satelliti) e service worker leggero `sw.js` per l'installabilità Android. Il SW è **network-first** e mette in cache solo l'interfaccia (HTML/CSS/JS/icone/manifest) come riserva offline: dati live, tile e API cross-origin non vengono mai serviti da cache vecchia.
@@ -49,7 +78,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230l` (visibile nel pannello filtri; asset con query `?v=20261230l` per evitare cache vecchie).
+Build corrente: `20261230m` (visibile nel pannello filtri; asset con query `?v=20261230m` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 

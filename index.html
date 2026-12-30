@@ -34,7 +34,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261230l">
+  <link rel="stylesheet" href="style.css?v=20261230m">
 </head>
 <body>
   <main id="app">
@@ -123,11 +123,20 @@
       </nav>
       <div class="filter-group" id="flightGroup">
         <span class="group-icon plane"><svg class="ic " aria-hidden="true"><use href="#i-plane"></use></svg></span>
-        <div id="flightFilters" class="chips"></div>
+        <div class="filter-main">
+          <div id="flightFilters" class="chips"></div>
+          <div class="visible-box">
+            <button id="visibleFlightsBtn" type="button" aria-pressed="false">Visibili ora · bassa quota</button>
+            <div id="visibleFlightsList" hidden></div>
+          </div>
+        </div>
       </div>
       <div class="filter-group" id="satGroup" hidden>
         <span class="group-icon sat"><svg class="ic " aria-hidden="true"><use href="#i-satellite"></use></svg></span>
-        <div id="satFilters" class="chips"></div>
+        <div class="filter-main">
+          <div id="satFilters" class="chips"></div>
+          <p class="filter-note" id="starlinkNote">Starlink è spento di base: accendendolo scarica gli elementi CelesTrak e mostra un campione (vicini alla vista + distribuiti nel mondo), non tutta la costellazione.</p>
+        </div>
       </div>
       <div class="filter-group" id="shipGroup" hidden>
         <span class="group-icon ship"><svg class="ic " aria-hidden="true"><use href="#i-ship"></use></svg></span>
@@ -143,7 +152,7 @@
         Sud America interno (Amazzonia quasi vuota) e oceani, dove mancano ricevitori volontari.
         Navi AIS gratuite soprattutto costiere e nei porti (Norvegia e Baltico da fonti ufficiali),
         non in pieno oceano: lì serve AIS satellitare a pagamento. Satelliti: gruppi principali
-        CelesTrak, non l'intero catalogo (niente Starlink completo). Meteo a zone interpolate Open-Meteo (non radar).
+        CelesTrak, non l'intero catalogo; Starlink solo come campione limitato quando accendi il suo filtro. Meteo a zone interpolate Open-Meteo (non radar).
       </p>
       <div class="diag-box">
         <div class="diag-head"><strong>Diagnostica caricamento</strong>
@@ -154,7 +163,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230l · app installabile: link e QR aprono l'app se installata</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230m · filtro Starlink (campione) e aerei Visibili a bassa quota</p>
       </div>
     </section>
 
@@ -301,6 +310,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261230l"></script>
+  <script defer src="app.js?v=20261230m"></script>
 </body>
 </html>
