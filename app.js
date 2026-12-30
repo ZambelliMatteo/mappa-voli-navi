@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230t";
+const BUILD = "20261230u";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -57,7 +57,13 @@ window.addEventListener("unhandledrejection", e=>diagError(e.reason?.message||e.
 /* ---------- Mappa leggera: canvas, niente animazioni pesanti ---------- */
 const canvasRenderer = L.canvas({padding:0.4});
 const map = L.map("map", {
-  worldCopyJump:true, zoomControl:true, attributionControl:true,
+  /* Build u: UNA sola copia del mondo. worldCopyJump + tile ripetute
+     creavano copie mondo con etichette duplicate e canvas overlay
+     ancorati a una copia diversa da quella visibile: veicoli offset
+     rispetto alla geografia (video Matteo). */
+  worldCopyJump:false, maxBounds:[[-85,-180],[85,180]],
+  maxBoundsViscosity:1, minZoom:2,
+  zoomControl:true, attributionControl:true,
   preferCanvas:true, renderer:canvasRenderer,
   zoomAnimation:true, fadeAnimation:false, markerZoomAnimation:false,
   inertia:true, wheelPxPerZoomLevel:90
@@ -70,7 +76,7 @@ const map = L.map("map", {
    riprodotto in locale con tile ritardate 900 ms: 0 tile caricate a metà
    zoom-out). keepBuffer:2 precarica il contorno per pan fluidi. */
 const tileOpts = {
-  maxZoom:18, maxNativeZoom:16, keepBuffer:1,
+  maxZoom:18, maxNativeZoom:16, keepBuffer:1, noWrap:true,
   updateWhenIdle:false, updateWhenZooming:true,
   attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB · Navi Open Waters/facha.dev/Digitraffic/Kystverket · Meteo Open-Meteo'
 };
@@ -100,14 +106,19 @@ map.getPane("vehiclePane").style.pointerEvents = "none";
 const routeLayer = L.layerGroup().addTo(map);
 const trailLayer = L.layerGroup().addTo(map);
 
-function makeOverlay(paneName){
+function makeOverlay(zIndex){
+  /* Build u: canvas fissi al CONTAINER, non al pane Leaflet. Vengono
+     ridisegnati a ogni frame del gesto proiettando dal centro mappa
+     corrente: allineamento con tile/etichette per costruzione,
+     niente ancoraggi pane/copie mondo che slittano. */
   const canvas = document.createElement("canvas");
   canvas.className = "overlay-canvas";
-  map.getPane(paneName).appendChild(canvas);
+  canvas.style.zIndex = zIndex;
+  map.getContainer().appendChild(canvas);
   return {canvas, ctx:canvas.getContext("2d")};
 }
-const weatherOverlay = makeOverlay("weatherPane");
-const vehicleOverlay = makeOverlay("vehiclePane");
+const weatherOverlay = makeOverlay(350);
+const vehicleOverlay = makeOverlay(460);
 /* DPR: meteo a 1x (zone sfumate: la retina è solo spreco di pixel da
    riempire), mezzi 1.25 su telefono / 1.5 desktop. Prima entrambi 1.5:
    con Vento+Pioggia+Temp il canvas meteo pieno schermo veniva filtrato
@@ -128,11 +139,7 @@ vehicleOverlay.dpr = DPR;
 weatherOverlay.pad = 0.25; vehicleOverlay.pad = 0.35;
 let mapMoveDepth = 0, overlayDrawDeferred = false, lastMapMoveAt = 0;
 function overlayGestureActive(){ return mapMoveDepth > 0; }
-function deferOverlayDraw(){
-  if(!overlayGestureActive()) return false;
-  overlayDrawDeferred = true;
-  return true;
-}
+function deferOverlayDraw(){ return false; } /* build u: ridisegno container sempre allineato */
 function overlayGeometry(o){
   const size = map.getSize();
   const padX = Math.round(size.x*(o.pad||0)), padY = Math.round(size.y*(o.pad||0));
@@ -161,9 +168,8 @@ function sizeOverlays(){
 }
 function anchorOverlay(o){
   const {padX, padY} = overlayGeometry(o);
-  const tl = map.containerPointToLayerPoint([0,0]);
-  o.anchor = {x:tl.x-padX, y:tl.y-padY, padX, padY};
-  L.DomUtil.setPosition(o.canvas, [o.anchor.x, o.anchor.y]);
+  o.anchor = {x:-padX, y:-padY, padX, padY};
+  o.canvas.style.transform = `translate(${-padX}px,${-padY}px)`;
   o.anchored = true;
 }
 sizeOverlays();
@@ -1205,8 +1211,10 @@ function distributedSample(items, cap, sampleBounds){
   const b = sampleBounds || map.getBounds();
   const cols = 64, rows = 44, cells = new Map();
   for(const it of items){
-    const cx = clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
-    const cy = clamp(Math.floor((it.lat-b.getSouth())/(b.getNorth()-b.getSouth())*rows),0,rows-1);
+    const cx = Number.isFinite(it._x) ? clamp(Math.floor(it._x/900*cols),0,cols-1)
+      : clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
+    const cy = Number.isFinite(it._y) ? clamp(Math.floor(it._y/900*rows),0,rows-1)
+      : clamp(Math.floor((it.lat-b.getSouth())/(b.getNorth()-b.getSouth())*rows),0,rows-1);
     const key = cy*cols+cx;
     if(!cells.has(key)) cells.set(key, []);
     cells.get(key).push(it);
@@ -1383,7 +1391,7 @@ function renderVisibleFlightsList(force=false){
   }).join("");
 }
 
-function drawVehicles(){
+function drawVehicles(light=false){
   if(deferOverlayDraw()) return;
   const drawStart = performance.now();
   lastDrawAt = drawStart;
@@ -1392,7 +1400,7 @@ function drawVehicles(){
     /* Canvas sempre visibile e dimensionato: se misura 0 o contesto
        perso, ricrea l'overlay invece di disegnare nel vuoto. */
     if(!vehicleOverlay.ctx || !vehicleOverlay.canvas.width || !vehicleOverlay.canvas.height){
-      const fresh = makeOverlay("vehiclePane");
+      const fresh = makeOverlay(460);
       vehicleOverlay.canvas.remove();
       vehicleOverlay.canvas = fresh.canvas; vehicleOverlay.ctx = fresh.ctx;
       diag.draw.fallbacks++;
@@ -1407,7 +1415,12 @@ function drawVehicles(){
     drawnItems = [];
     /* Area disegnata = schermo + margine canvas: i veicoli ai bordi
        entrano gia disegnati durante il pan, fissi sulla geografia. */
-    const drawB = viewBounds(vehicleOverlay.pad + 0.03), exactB = map.getBounds();
+    const drawB = viewBounds(vehicleOverlay.pad + 0.03);
+    const center0 = map.getCenter(), ws0 = 256 * Math.pow(2, map.getZoom());
+    const pxPerDeg0 = ws0 / 360;
+    const mercY0 = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
+      return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws0; };
+    const cyMerc0 = mercY0(center0.lat);
     const s = Math.max(6, shapeSize() || 12);
     const cap = Math.max(300, drawCap() || 300); /* cap minimo garantito */
     diag.draw.cap = cap;
@@ -1423,9 +1436,12 @@ function drawVehicles(){
       if(mode==="navi" && !shipCats[it.category]) it.category = "altre";
       if(mode==="satelliti" && !satCats[it.category]) continue;
       if(!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
-      if(!inView(it.lat,it.lon,drawB)) continue;
+      const dLon0 = it.lon - center0.lng; /* una sola copia mondo: niente wrap */
+      it._x = padX + size.x/2 + dLon0 * pxPerDeg0;
+      it._y = padY + size.y/2 + mercY0(it.lat) - cyMerc0;
+      if(it._x < -20 || it._y < -20 || it._x > cssW+20 || it._y > cssH+20) continue;
       const passesVisible = !visibleSet || visibleSet.has(String(it.hex).toLowerCase());
-      if(inView(it.lat,it.lon,exactB)){
+      if(it._x >= padX && it._x <= padX+size.x && it._y >= padY && it._y <= padY+size.y){
         catCounts[it.category] = (catCounts[it.category]||0)+1;
         if(active.has(it.category) && passesVisible) exactCount++;
       }
@@ -1433,21 +1449,14 @@ function drawVehicles(){
     }
     /* Contatore PRIMA delle sagome, stessa fonte di verità dello stato:
        mai 0 in alto se in area ci sono mezzi. */
-    maybeUpdateCounts(exactCount, catCounts);
-    if(mode==="voli") renderVisibleFlightsList();
-    if(mode!=="satelliti"){
+    if(!light) maybeUpdateCounts(exactCount, catCounts);
+    if(!light && mode==="voli") renderVisibleFlightsList();
+    if(!light && mode!=="satelliti"){
       try{ for(const it of vis) recordTrail(mode==="voli"?"flight":"ship",
         mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon); }catch(e){}
     }
-    const center = map.getCenter(), ws = 256 * Math.pow(2, map.getZoom());
-    const pxPerDeg = ws / 360;
-    const mercY = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
-      return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws; };
-    const cy = mercY(center.lat), cx0 = padX + size.x/2, cy0 = padY + size.y/2;
     for(const it of distributedSample(vis, cap, drawB)){
-      let dLon = it.lon - center.lng;
-      if(dLon > 180) dLon -= 360; else if(dLon < -180) dLon += 360;
-      const x = cx0 + dLon * pxPerDeg, y = cy0 + mercY(it.lat) - cy;
+      const x = it._x, y = it._y;
       if(!Number.isFinite(x) || !Number.isFinite(y)) continue;
       const kind = mode==="voli" ? "flight" : mode==="satelliti" ? "sat" : "ship";
       const heading = kind==="flight" ? (Number.isFinite(it.track)?it.track:0)
@@ -1463,12 +1472,11 @@ function drawVehicles(){
       const sp = vehicleSprite(kind, it.category, it.t, s, heading, !!famous);
       if(sp) ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
       else drawShapeDirect(ctx, kind, it, s, x, y, heading, !!famous);
-      drawnItems.push({x, y, layerX:vehicleOverlay.anchor.x+x,
-        layerY:vehicleOverlay.anchor.y+y, item:it, kind});
+      drawnItems.push({x, y, layerX:x-padX, layerY:y-padY, item:it, kind});
       drawn++;
     }
-    try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
-    try{ followTick(); }catch(e){}
+    if(!light){ try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
+    try{ followTick(); }catch(e){} }
     diag.draw.lastAt = Date.now(); diag.draw.drawn = drawn;
     if(exactCount > 0 && drawn === 0 && !diag.draw.spriteOff){
       /* Mezzi in area ma zero sagome: riprova una volta senza sprite. */
@@ -1491,12 +1499,12 @@ function drawVehicles(){
   drawEmaMs = drawEmaMs ? drawEmaMs*0.7 + dur*0.3 : dur;
   if(drawEmaMs > 26) capFactor = Math.max(0.35, capFactor*0.8);
   else if(drawEmaMs < 11) capFactor = Math.min(1, capFactor*1.15);
-  renderDiagnostics();
+  if(!light) renderDiagnostics();
 }
 map.on("click", e=>{
   let best = null, bestD = 28;
   for(const d of drawnItems){
-    const dist = Math.hypot(d.layerX-e.layerPoint.x, d.layerY-e.layerPoint.y);
+    const dist = Math.hypot(d.layerX-e.containerPoint.x, d.layerY-e.containerPoint.y);
     if(dist < bestD){ bestD = dist; best = d; }
   }
   if(best) best.kind==="flight" ? showFlight(best.item) : best.kind==="sat" ? showSat(best.item) : showShip(best.item);
@@ -2971,13 +2979,18 @@ function armGestureSafety(){
 }
 map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer);
   mapMoveDepth++; lastMapMoveAt = Date.now(); armGestureSafety(); });
-map.on("move zoom", ()=>{ lastMapMoveAt = Date.now(); });
+let gestureDrawQueued = false;
+map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
+  if(gestureDrawQueued) return; gestureDrawQueued = true;
+  requestAnimationFrame(()=>{ gestureDrawQueued = false;
+    drawVehicles(true); drawWeather(); });
+});
 map.on("zoomstart", ()=>{ zooming = true;
   /* Solo le sagome si nascondono in zoom (diventerebbero enormi).
      Meteo e giorno/notte RESTANO visibili ancorati al pane: Leaflet
      li scala con la geografia come le tile, niente sparizione/
      ricomparsa della linea gialla a ogni pinch (build q). */
-  vehicleOverlay.canvas.style.opacity = "0";
+  vehicleOverlay.canvas.style.opacity = "1";
 });
 let moveEndQueued = false;
 map.on("moveend zoomend", ()=>{ zooming = false;

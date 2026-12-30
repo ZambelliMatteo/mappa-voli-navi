@@ -517,3 +517,5 @@ variabile CSS --topbar-h; modalità, azioni, pannelli e indicatore
 inseguimento si posizionano sotto in base alla misura reale, a
 360-430px come su desktop. Stato limitato a due righe con spazio
 riservato (niente salti) e testo accorciato.
+
+- Build 20261230u: canvas veicoli/meteo fissi al container e ridisegnati a ogni frame del gesto proiettando dal centro mappa corrente (allineamento per costruzione); worldCopyJump disattivato, tile noWrap, maxBounds una sola copia del mondo: niente etichette duplicate né veicoli offset rispetto alla geografia.
