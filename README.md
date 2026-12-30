@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230b` (visibile nel pannello filtri; asset con query `?v=20261230b` per evitare cache vecchie).
+Build corrente: `20261230c` (visibile nel pannello filtri; asset con query `?v=20261230c` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -274,3 +274,11 @@ condivisione e README; spiegazione dell'acronimo in Impostazioni e
 nel pannello filtri. URL e repository invariati. Le chiavi
 localStorage `waradar-*` restano quelle esistenti, così impostazioni,
 playlist e preferenze salvate non si perdono con la rinomina.
+
+## Build 20261230c — disegno sagome a prova di bomba
+
+Screenshot 2026-12-30 08:13-08:14: stato "in quest'area 57 aerei" ma contatore grande 0 e nessuna sagoma: i dati arrivavano, il disegno canvas no (o era invisibile). Cause possibili nel percorso draw: contatore congelato dal gesto/throttle con fonte di verità diversa dallo stato, canvas overlay rimasto a opacità 0 dopo zoom senza chiusura pulita del gesto nel browser in-app iOS, sprite offscreen falliti in silenzio (cache fino a 900 canvas/context: su iOS memoria/context possono esaurirsi), eccezione nel draw prima del conteggio.
+
+Correzioni: contatore aggiornato prima delle sagome dalla stessa scansione (mai 0 se in area ci sono mezzi, anche durante gesto e anche se il disegno esplode); disegno forzato sincrono senza dipendere da `requestAnimationFrame`; canvas sempre riportato visibile fuori dallo zoom vero e ricreato se misura zero/contesto perso; sprite con cache contenuta (240) e fallback automatico a sagome vettoriali dirette (poi triangolo semplice) se la creazione sprite fallisce o se un frame disegna zero sagome con mezzi in area; cap minimo garantito 300; eccezioni draw registrate in diagnostica con recupero. Diagnostica in Filtri estesa: dimensioni canvas, sagome ultimo frame, cap corrente, sprite attivi/disattivati, fallback e ultimo errore disegno.
+
+Foto aereo verificata: `loadFlightPhoto` è chiamata solo da `showFlight` all'apertura scheda, mai all'avvio né per ogni mezzo; ora usa solo la miniatura piccola (`thumbnail`, mai `thumbnail_large`) con `loading=lazy` e `decoding=async`.

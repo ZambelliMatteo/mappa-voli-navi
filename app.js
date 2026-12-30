@@ -1,16 +1,17 @@
 "use strict";
-const BUILD = "20261230b";
+const BUILD = "20261230c";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 /* Icone SVG lineari dallo sprite in index.html: niente emoji nell'UI. */
 const icon = (name, cls="") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
-/* Diagnostica caricamento (build 20261230b): esiti per fonte, errori JS,
+/* Diagnostica caricamento (build 20261230c): esiti per fonte, errori JS,
    mezzi in memoria/in area. Visibile in Filtri: dal prossimo screenshot
    si capisce subito se il problema è rete, filtri o codice. */
 const diag = {startedAt:Date.now(), lastRefreshAt:0, lastOkAt:0, refreshes:0,
-  recoveries:0, sources:new Map(), errors:[]};
+  recoveries:0, sources:new Map(), errors:[],
+  draw:{lastAt:0, drawn:0, cap:0, canvasW:0, canvasH:0, error:"", fallbacks:0, spriteOff:false}};
 function diagError(msg){
   diag.errors.push(new Date().toLocaleTimeString("it-IT")+" "+String(msg).slice(0,160));
   if(diag.errors.length>4) diag.errors.shift();
@@ -72,7 +73,9 @@ const DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.2
 weatherOverlay.dpr = 1;
 vehicleOverlay.dpr = DPR;
 function sizeOverlays(){
-  const size = map.getSize(), tl = map.containerPointToLayerPoint([0,0]);
+  const size = map.getSize();
+  if(!size.x || !size.y) return;
+  const tl = map.containerPointToLayerPoint([0,0]);
   for(const o of [weatherOverlay, vehicleOverlay]){
     /* Ridimensiona solo se cambia davvero: assegnare width/height a ogni
        ridisegno cancella e rialloca il canvas (costoso durante i gesti). */
@@ -983,49 +986,78 @@ function distributedSample(items, cap){
   return out;
 }
 let renderQueued = false, lastDrawAt = 0, renderTimer = null;
-let gesturing = false; /* durante pan/pinch: contatore congelato, niente salti */
+let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: overlay nascosto solo durante zoom vero */
 /* Sprite precalcolati per tipo/colore/dimensione/prua quantizzata (10°):
    disegnare un aereo = 1 drawImage invece di ~20 operazioni path/fill/
    stroke con save/translate/rotate. Generati pigri e riusati; la cache
    si svuota oltre 900 sprite (cambio zoom/misure). */
 const spriteCache = new Map();
 function vehicleSprite(kind, cat, type, s, headingDeg){
-  if(kind==="sat") s = Math.max(s, 14); /* pannelli leggibili anche a zoom largo */
-  const bucket = ((Math.round(headingDeg/10) % 36) + 36) % 36;
-  const variant = kind==="flight"
-    ? (cat==="altri" ? (heliTypes.has((type||"").toUpperCase()) ? "heli" : "prop") : cat)
-    : cat;
-  const key = kind+"|"+variant+"|"+s+"|"+bucket;
-  let sp = spriteCache.get(key);
-  if(sp) return sp;
-  if(spriteCache.size > 900) spriteCache.clear();
-  const dim = s + 6, canvas = document.createElement("canvas");
-  canvas.width = canvas.height = Math.round(dim * DPR);
-  const c = canvas.getContext("2d");
-  c.scale(DPR, DPR); c.translate(dim/2, dim/2); c.rotate(bucket*10*Math.PI/180);
-  if(kind==="flight") drawFlightShape(c, cat, type, s, flightCats[cat].color);
-  else if(kind==="sat") drawSatShape(c, cat, Math.max(s,13), satCats[cat].color);
-  else drawShipShape(c, cat, s, shipCats[cat].color);
-  sp = {canvas, dim};
-  spriteCache.set(key, sp);
-  return sp;
+  if(diag.draw.spriteOff) return null;
+  try{
+    if(kind==="sat") s = Math.max(s, 14);
+    const bucket = ((Math.round(headingDeg/10) % 36) + 36) % 36;
+    const variant = kind==="flight"
+      ? (cat==="altri" ? (heliTypes.has((type||"").toUpperCase()) ? "heli" : "prop") : cat)
+      : cat;
+    const key = kind+"|"+variant+"|"+s+"|"+bucket;
+    let sp = spriteCache.get(key);
+    if(sp) return sp;
+    /* Cache sprite contenuta: centinaia di canvas/context su iOS possono
+       esaurire memoria/context e far fallire il disegno in silenzio. */
+    if(spriteCache.size > 240) spriteCache.clear();
+    const dim = s + 6, canvas = document.createElement("canvas");
+    canvas.width = canvas.height = Math.max(1, Math.round(dim * DPR));
+    const c = canvas.getContext("2d");
+    if(!c) throw new Error("contesto sprite non disponibile");
+    c.scale(DPR, DPR); c.translate(dim/2, dim/2); c.rotate(bucket*10*Math.PI/180);
+    if(kind==="flight") drawFlightShape(c, cat, type, s, flightCats[cat].color);
+    else if(kind==="sat") drawSatShape(c, cat, Math.max(s,13), satCats[cat].color);
+    else drawShipShape(c, cat, s, shipCats[cat].color);
+    sp = {canvas, dim};
+    spriteCache.set(key, sp);
+    return sp;
+  }catch(e){
+    /* Sprite fallito (memoria/context iOS): da ora sagome dirette. */
+    diag.draw.spriteOff = true; diag.draw.fallbacks++;
+    diag.draw.error = "sprite: "+String(e?.message||e).slice(0,80);
+    spriteCache.clear();
+    return null;
+  }
 }
-/* Ridisegni mezzi: coalesciti in rAF e limitati a uno ogni ~280 ms
-   durante le raffiche di caricamento (prima: ridisegno completo a ogni
-   centro scaricato). Il primo disegno e quelli forzati (fine gesto,
-   filtri, cambio modalità) sono immediati; l'ultimo stato arriva sempre
-   col timer. */
+/* Fallback senza sprite: sagoma vettoriale disegnata direttamente sul
+   canvas principale (o semplice triangolo se anche quella fallisce). */
+function drawShapeDirect(ctx, kind, it, s, x, y, headingDeg){
+  ctx.save(); ctx.translate(x,y); ctx.rotate((headingDeg||0)*Math.PI/180);
+  try{
+    if(kind==="flight") drawFlightShape(ctx, it.category, it.t, s, flightCats[it.category].color);
+    else if(kind==="sat") drawSatShape(ctx, it.category, Math.max(s,13), satCats[it.category].color);
+    else drawShipShape(ctx, it.category, s, shipCats[it.category].color);
+  }catch(e){
+    const color = kind==="flight" ? flightCats[it.category]?.color
+      : kind==="sat" ? satCats[it.category]?.color : shipCats[it.category]?.color;
+    ctx.fillStyle = color || "#ffb02e"; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(0,-s/2); ctx.lineTo(s/2,s/2); ctx.lineTo(-s/2,s/2); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
 function renderMarkers(force=false){
-  if(renderQueued && !force) return;
+  if(force){
+    /* Disegno immediato e sincrono: contatore e sagome coerenti subito,
+       senza dipendere da rAF (sospeso nel browser in-app iOS). */
+    clearTimeout(renderTimer); renderTimer = null; renderQueued = false;
+    drawVehicles();
+    return;
+  }
+  if(renderQueued) return;
   renderQueued = true;
-  const wait = force ? 0 : Math.max(0, 280 - (performance.now() - lastDrawAt));
+  const wait = Math.max(0, 280 - (performance.now() - lastDrawAt));
   const go = ()=>{
     renderTimer=null;
     let done = false;
     const draw = ()=>{ if(done) return; done = true; renderQueued=false; drawVehicles(); };
     requestAnimationFrame(draw);
-    /* Browser in-app iOS: rAF può restare sospeso e il disegno non
-       partire mai (mezzi caricati ma invisibili). Fallback a tempo. */
     setTimeout(draw, 450);
   };
   if(wait > 0){ clearTimeout(renderTimer); renderTimer = setTimeout(go, wait); } else go();
@@ -1033,73 +1065,97 @@ function renderMarkers(force=false){
 function drawVehicles(){
   const drawStart = performance.now();
   lastDrawAt = drawStart;
-  sizeOverlays(); /* riallinea il canvas alla vista corrente dopo pan/zoom */
-  const {ctx} = vehicleOverlay;
-  const size = map.getSize();
-  ctx.setTransform(DPR,0,0,DPR,0,0);
-  ctx.clearRect(0,0,size.x,size.y);
-  drawnItems = [];
-  const drawB = viewBounds(0.03), exactB = map.getBounds();
-  const s = shapeSize(), cap = drawCap();
-  /* Un solo passaggio: lista da disegnare (con margine), conteggio esatto
-     in vista e conteggi per categoria. Prima tre scansioni + DOM a ogni
-     ridisegno. */
-  const vis = [], catCounts = {};
-  let exactCount = 0;
-  const source = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
-  const active = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
-  if(mode!=="satelliti") for(const it of source) recordTrail(mode==="voli"?"flight":"ship", mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon);
-  for(const it of source){
-    if(mode==="voli" && !flightCats[it.category]) it.category = "altri";
-    if(mode==="navi" && !shipCats[it.category]) it.category = "altre";
-    if(mode==="satelliti" && !satCats[it.category]) continue;
-    if(!inView(it.lat,it.lon,drawB)) continue;
-    if(inView(it.lat,it.lon,exactB)){
-      catCounts[it.category] = (catCounts[it.category]||0)+1;
-      if(active.has(it.category)) exactCount++;
+  let exactCount = 0, catCounts = {}, drawn = 0;
+  try{
+    /* Canvas sempre visibile e dimensionato: se misura 0 o contesto
+       perso, ricrea l'overlay invece di disegnare nel vuoto. */
+    if(!vehicleOverlay.ctx || !vehicleOverlay.canvas.width || !vehicleOverlay.canvas.height){
+      const fresh = makeOverlay("vehiclePane");
+      vehicleOverlay.canvas.remove();
+      vehicleOverlay.canvas = fresh.canvas; vehicleOverlay.ctx = fresh.ctx;
+      diag.draw.fallbacks++;
     }
-    if(active.has(it.category)) vis.push(it);
-  }
-  /* Proiezione Mercatore manuale rispetto al centro vista: stessa
-     matematica di Leaflet senza allocare un L.Point per mezzo. */
-  const center = map.getCenter(), ws = 256 * Math.pow(2, map.getZoom());
-  const pxPerDeg = ws / 360;
-  const mercY = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
-    return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws; };
-  const cy = mercY(center.lat), cx0 = size.x/2, cy0 = size.y/2;
-  for(const it of distributedSample(vis, cap)){
-    let dLon = it.lon - center.lng;
-    if(dLon > 180) dLon -= 360; else if(dLon < -180) dLon += 360;
-    const x = cx0 + dLon * pxPerDeg, y = cy0 + mercY(it.lat) - cy;
-    if(mode==="voli"){
-      const sp = vehicleSprite("flight", it.category, it.t, s, Number.isFinite(it.track)?it.track:0);
-      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
-      drawnItems.push({x, y, item:it, kind:"flight"});
-    } else if(mode==="satelliti"){
-      const sp = vehicleSprite("sat", it.category, null, s, Number.isFinite(it.heading)?it.heading:0);
-      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
-      drawnItems.push({x, y, item:it, kind:"sat"});
-    } else {
-      const hdg = Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
-                : Number.isFinite(it.cog) ? it.cog : 0;
-      const sp = vehicleSprite("ship", it.category, null, s, hdg);
-      ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
-      drawnItems.push({x, y, item:it, kind:"ship"});
+    if(!zooming) vehicleOverlay.canvas.style.opacity = "1";
+    sizeOverlays();
+    const size = map.getSize();
+    if(size.x < 10 || size.y < 10) throw new Error("mappa con misura zero");
+    const {ctx} = vehicleOverlay;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    ctx.clearRect(0,0,size.x,size.y);
+    drawnItems = [];
+    const drawB = viewBounds(0.03), exactB = map.getBounds();
+    const s = Math.max(6, shapeSize() || 12);
+    const cap = Math.max(300, drawCap() || 300); /* cap minimo garantito */
+    diag.draw.cap = cap;
+    diag.draw.canvasW = vehicleOverlay.canvas.width;
+    diag.draw.canvasH = vehicleOverlay.canvas.height;
+    const vis = [];
+    const source = mode==="voli" ? flights.values() : mode==="navi" ? ships.values() : satellites.values();
+    const active = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
+    for(const it of source){
+      if(mode==="voli" && !flightCats[it.category]) it.category = "altri";
+      if(mode==="navi" && !shipCats[it.category]) it.category = "altre";
+      if(mode==="satelliti" && !satCats[it.category]) continue;
+      if(!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+      if(!inView(it.lat,it.lon,drawB)) continue;
+      if(inView(it.lat,it.lon,exactB)){
+        catCounts[it.category] = (catCounts[it.category]||0)+1;
+        if(active.has(it.category)) exactCount++;
+      }
+      if(active.has(it.category)) vis.push(it);
+    }
+    /* Contatore PRIMA delle sagome, stessa fonte di verità dello stato:
+       mai 0 in alto se in area ci sono mezzi. */
+    maybeUpdateCounts(exactCount, catCounts);
+    if(mode!=="satelliti"){
+      try{ for(const it of vis) recordTrail(mode==="voli"?"flight":"ship",
+        mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon); }catch(e){}
+    }
+    const center = map.getCenter(), ws = 256 * Math.pow(2, map.getZoom());
+    const pxPerDeg = ws / 360;
+    const mercY = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
+      return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws; };
+    const cy = mercY(center.lat), cx0 = size.x/2, cy0 = size.y/2;
+    for(const it of distributedSample(vis, cap)){
+      let dLon = it.lon - center.lng;
+      if(dLon > 180) dLon -= 360; else if(dLon < -180) dLon += 360;
+      const x = cx0 + dLon * pxPerDeg, y = cy0 + mercY(it.lat) - cy;
+      if(!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const kind = mode==="voli" ? "flight" : mode==="satelliti" ? "sat" : "ship";
+      const heading = kind==="flight" ? (Number.isFinite(it.track)?it.track:0)
+        : kind==="sat" ? (Number.isFinite(it.heading)?it.heading:0)
+        : (Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
+           : Number.isFinite(it.cog) ? it.cog : 0);
+      const sp = vehicleSprite(kind, it.category, it.t, s, heading);
+      if(sp) ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
+      else drawShapeDirect(ctx, kind, it, s, x, y, heading);
+      drawnItems.push({x, y, item:it, kind});
+      drawn++;
+    }
+    try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
+    diag.draw.lastAt = Date.now(); diag.draw.drawn = drawn;
+    if(exactCount > 0 && drawn === 0 && !diag.draw.spriteOff){
+      /* Mezzi in area ma zero sagome: riprova una volta senza sprite. */
+      diag.draw.spriteOff = true; diag.draw.fallbacks++;
+      diag.draw.error = "zero sagome con mezzi in area: fallback diretto";
+      setTimeout(()=>drawVehicles(), 60);
+    }
+  }catch(e){
+    diag.draw.error = String(e?.message||e).slice(0,120);
+    diag.draw.lastAt = Date.now(); diag.draw.drawn = drawn;
+    diagError("disegno: "+diag.draw.error);
+    /* Contatore coerente anche se il disegno esplode. */
+    try{ exactCount = countInArea(true); updateCounts(exactCount, catCounts); }catch(_){}
+    if(!diag.draw.spriteOff){
+      diag.draw.spriteOff = true; diag.draw.fallbacks++;
+      setTimeout(()=>drawVehicles(), 120);
     }
   }
-  /* Rotta sincronizzata con l'icona: se la posizione dell'aereo
-     selezionato è cambiata, la linea si ridisegna in questo stesso
-     frame, con lo stesso dato usato per l'icona. */
-  syncSelectedRoute();
-  /* Contatore aggiornato solo a gesto finito: durante pan/pinch resta
-     l'ultimo valore stabile invece di saltare a ogni frame/merge. */
-  maybeUpdateCounts(exactCount, catCounts);
-  /* Cap adattivo: se il frame di disegno è lento, meno sagome al giro
-     dopo; se è fluido, il cap risale fino al massimo per zoom. */
   const dur = performance.now() - drawStart;
   drawEmaMs = drawEmaMs ? drawEmaMs*0.7 + dur*0.3 : dur;
   if(drawEmaMs > 26) capFactor = Math.max(0.35, capFactor*0.8);
   else if(drawEmaMs < 11) capFactor = Math.min(1, capFactor*1.15);
+  renderDiagnostics();
 }
 map.on("click", e=>{
   let best = null, bestD = 28;
@@ -1115,7 +1171,7 @@ let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = fal
    raffica (prima saltava a ogni merge: 298->2060->1495->28...).
    A fine gesto e ai cambi filtro l'aggiornamento è immediato. */
 function maybeUpdateCounts(exactCount, catCounts){
-  if(gesturing){
+  if(gesturing && !(exactCount > 0 && lastExactCount <= 0)){
     /* Sicurezza: se il gesto non chiude pulito, il contatore si
        aggiorna comunque poco dopo invece di restare congelato a 0. */
     clearTimeout(countTimer);
@@ -2120,7 +2176,7 @@ function showShip(s){
   renderShipRoute(s);
 }
 
-/* ---------- Diagnostica e auto-recupero (build 20261230b) ----------
+/* ---------- Diagnostica e auto-recupero (build 20261230c) ----------
    Se dopo 8 s in area ci sono 0 mezzi (o mezzi presenti ma tutti
    nascosti dai filtri), WAVRadar si aiuta da solo: azzera i filtri
    nascosti con avviso, svuota cache/cooldown fonti e riprova con le
@@ -2162,6 +2218,7 @@ function renderDiagnosticsInner(){
   el.innerHTML =
     `<div>Build <strong>${BUILD}</strong> · modalità ${mode} · ${paused?"in pausa":"attivo"} · zoom ${map.getZoom()} · centro ${c.lat.toFixed(2)}, ${c.lng.toFixed(2)}</div>`+
     `<div>Mezzi in memoria <strong>${mem}</strong> · in quest'area <strong>${inAreaAll}</strong> · mostrati coi filtri <strong>${inAreaShown}</strong></div>`+
+    `<div>Disegno: canvas <strong>${diag.draw.canvasW}×${diag.draw.canvasH}</strong> · sagome ultimo frame <strong>${diag.draw.drawn}</strong> · cap <strong>${diag.draw.cap}</strong> · sprite ${diag.draw.spriteOff?"disattivati (fallback diretto)":"attivi"} · fallback ${diag.draw.fallbacks}${diag.draw.error?` · ultimo errore disegno: ${esc(diag.draw.error)}`:""}</div>`+
     `<div>Filtri nascosti: ${hiddenCats.length ? esc(hiddenCats.map(k=>cats[k].label).join(", ")) : "nessuno"} · ultimo refresh ${ago(diag.lastRefreshAt)} · ultima fonte ok ${ago(diag.lastOkAt)} · recuperi automatici ${diag.recoveries}</div>`+
     (srcLines || `<div>Nessuna fonte ancora interrogata.</div>`)+
     (diag.errors.length ? `<div class="diag-err">Errori JS: ${diag.errors.map(esc).join(" · ")}</div>` : "");
@@ -2249,14 +2306,14 @@ let gestureEndTimer = null;
 map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer);
   /* Sicurezza: se moveend/zoomend non arriva (browser in-app), dopo
      2,5 s sblocca contatore e canvas invece di restare congelati. */
-  gestureEndTimer = setTimeout(()=>{ gesturing = false;
+  gestureEndTimer = setTimeout(()=>{ gesturing = false; zooming = false;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = "1";
     forceNextCount = true; renderMarkers(true); }, 2500); });
-map.on("zoomstart", ()=>{
+map.on("zoomstart", ()=>{ zooming = true;
   vehicleOverlay.canvas.style.opacity = "0";
   weatherOverlay.canvas.style.opacity = "0";
 });
-map.on("moveend zoomend", ()=>{
+map.on("moveend zoomend", ()=>{ zooming = false;
   syncLabels();
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = "1";
@@ -2400,12 +2457,12 @@ async function loadFlightPhoto(reg, token){
     try{
       const data = await fetchJson(`https://api.planespotters.net/pub/photos/reg/${encodeURIComponent(key)}`, 6000);
       const p = data.photos?.[0];
-      photo = p ? {src:p.thumbnail_large?.src || p.thumbnail?.src, link:p.link, by:p.photographer} : null;
+      photo = p ? {src:p.thumbnail?.src, link:p.link, by:p.photographer} : null; /* solo miniatura piccola: mai thumbnail_large */
     }catch(e){ photo = null; }
     photoCache.set(key, photo);
   }
   if(token !== detailToken || !photo?.src) return;
-  el.innerHTML = `<figure class="flight-photo"><img loading="lazy" alt="Foto di ${esc(key)}" src="${esc(photo.src)}">
+  el.innerHTML = `<figure class="flight-photo"><img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="Foto di ${esc(key)}" src="${esc(photo.src)}">
     <figcaption>Foto: ${esc(photo.by||"planespotters.net")} · <a href="${esc(photo.link||"https://www.planespotters.net")}" target="_blank" rel="noopener">planespotters.net</a></figcaption></figure>`;
 }
 
