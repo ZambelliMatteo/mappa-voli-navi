@@ -308,3 +308,27 @@ Foto aereo verificata: `loadFlightPhoto` è chiamata solo da `showFlight` all'ap
   scheda nave c'è un link leggero "Foto della nave su VesselFinder"
   che apre la pagina della nave. Le foto aereo restano come prima
   (solo miniatura lazy all'apertura scheda).
+
+## Build 20261230e — X fissa, foto navi/satelliti, paese in scheda
+
+- **X fissa su ogni finestra**: scheda mezzo, Filtri (ora con X propria),
+  Impostazioni, Playlist, Aggiungi a playlist, Condividi e modale playlist
+  hanno l'header/X fuori dall'area che scorre: scorrendo il contenuto la X
+  resta in alto a destra.
+- **Foto navi incorporate (pigra)**: verificato dal vivo 2026-12-30 con
+  Origin GitHub Pages che la pagina VesselFinder della nave via proxy CORS
+  pubblici (`corsproxy.link`/`corsproxy.site`) risponde 200 con CORS `*`
+  (~52 KB) e contiene la foto `static.vesselfinder.net/ship-photo/...`
+  (JPEG 200, CORS `*`, ~42 KB; esempio HMM PEARL MMSI 636024299). La scheda
+  estrae quell'URL solo all'apertura, con cache per MMSI, timeout e
+  credito/link VesselFinder; se la foto non c'è o le rotte cadono, resta
+  il link esterno, senza attese.
+- **Foto satelliti (pigra)**: Wikipedia REST summary (CORS `*` verificato
+  dal vivo 2026-12-30, miniatura Wikimedia) solo per satelliti noti mappati
+  a una voce certa (ISS, Hubble, NOAA, GOES, Meteosat, Galileo, GPS,
+  GLONASS, BeiDou, Iridium, ecc.); per gli altri placeholder onesto
+  "Foto non disponibile per questo satellite".
+- **Paese/nazionalità in scheda**: aerei da prefisso registrazione (hex
+  ICAO di riserva), navi da bandiera MID MMSI, satelliti da paese/operatore
+  noto per nome/gruppo. Nome paese in italiano, testo senza bandiere
+  emoji; se non determinabile: "Paese non disponibile", niente inventato.

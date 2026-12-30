@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230d";
+const BUILD = "20261230e";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1435,6 +1435,7 @@ const panel=$("#panel"), filtersBtn=$("#filtersBtn");
 function setPanel(open){ panel.classList.toggle("closed",!open); filtersBtn.setAttribute("aria-expanded",String(open)); }
 setPanel(window.innerWidth >= 760);
 filtersBtn.onclick=()=>{ setPanel(panel.classList.contains("closed")); renderDiagnostics(); };
+$("#filtersClose").onclick=()=>setPanel(false);
 document.querySelector("#diagRetry").onclick=()=>{
   fetchCache.clear(); sourceCooldown.clear(); emptyRetries = 0; lastRecoveryAt = 0;
   setStatus("Riprovo il caricamento con cache e limiti fonti azzerati…");
@@ -1854,6 +1855,7 @@ async function showFlight(a){
   const body=$("#detailBody");
   body.innerHTML=`<h2>${icon("plane","ic-detail plane")}${esc(name)}</h2>
     <p>${esc(flightCats[a.category].label)} · ${esc(a.t||"tipo non noto")} · ${esc(a.r||"registrazione non nota")}</p>
+    ${countryLine("Paese di registrazione", flightCountry(a))}
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
     · Velocità: <strong>${fmtSpeed(a.gs)}</strong>
     · Rotta: <strong>${Number.isFinite(a.track)?Math.round(a.track)+"°":"—"}</strong></p>
@@ -2161,18 +2163,20 @@ function renderShipRoute(s){
   return port;
 }
 function showShip(s){
-  detailToken++;
+  const token=++detailToken;
   selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; selectedShipRoute=null; detailOpenSince=Date.now();
   routeLayer.clearLayers();
   $("#detailBody").innerHTML=`<h2>${icon("ship","ic-detail ship")}${esc(s.name||("MMSI "+s.mmsi))}</h2>
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong></p>
-    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p><a class="ship-photo-link" href="https://www.vesselfinder.com/vessels/details/${encodeURIComponent(s.mmsi)}" target="_blank" rel="noopener">${icon("image","ic-sm")}Foto della nave su VesselFinder</a></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
+    ${countryLine("Bandiera", shipCountry(s))}
+    ${distanceText(s.lat,s.lon)}<div id="shipPhoto"></div><p id="shipRouteInfo"></p><p><a class="ship-photo-link" href="https://www.vesselfinder.com/vessels/details/${encodeURIComponent(s.mmsi)}" target="_blank" rel="noopener">${icon("image","ic-sm")}Foto della nave su VesselFinder</a></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
     ${detailActionsHtml("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi))}`;
   $("#detail").hidden=false;
   bindDetailActions("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi));
   drawTrail("ship",String(s.mmsi));
+  loadShipPhoto(s, token);
   renderShipRoute(s);
 }
 
@@ -2466,6 +2470,214 @@ async function loadFlightPhoto(reg, token){
     <figcaption>Foto: ${esc(photo.by||"planespotters.net")} · <a href="${esc(photo.link||"https://www.planespotters.net")}" target="_blank" rel="noopener">planespotters.net</a></figcaption></figure>`;
 }
 
+
+/* --- Paese/nazionalità del veicolo (build 20261230e) ---
+   Aerei: prefisso registrazione (e intervallo hex ICAO di riserva).
+   Navi: bandiera dal MID (prime 3 cifre MMSI). Satelliti: paese/
+   operatore da nome/gruppo noti. Se non determinabile: dichiarato
+   non disponibile, niente inventato. Nomi paese in italiano. */
+const regCountry = {"I-":"Italia","F-":"Francia","D-":"Germania","G-":"Regno Unito","EI-":"Irlanda",
+ "EC-":"Spagna","PH-":"Paesi Bassi","HB-":"Svizzera","OE-":"Austria","OO-":"Belgio","LX-":"Lussemburgo",
+ "SE-":"Svezia","LN-":"Norvegia","OY-":"Danimarca","OH-":"Finlandia","TF-":"Islanda","CS-":"Portogallo",
+ "SX-":"Grecia","TC-":"Turchia","SP-":"Polonia","OK-":"Cechia","HA-":"Ungheria","YR-":"Romania",
+ "LZ-":"Bulgaria","9A-":"Croazia","YU-":"Serbia","Z3-":"Macedonia del Nord","E7-":"Bosnia ed Erzegovina",
+ "4O-":"Montenegro","ZA-":"Albania","ER-":"Moldova","EW-":"Bielorussia","LY-":"Lituania","YL-":"Lettonia",
+ "ES-":"Estonia","OM-":"Slovacchia","S5-":"Slovenia","9H-":"Malta","5B-":"Cipro","RA-":"Russia","RF-":"Russia",
+ "UR-":"Ucraina","JA":"Giappone","HL":"Corea del Sud","VT-":"India","A6-":"Emirati Arabi Uniti","A7-":"Qatar",
+ "A9C":"Bahrein","9K-":"Kuwait","HZ-":"Arabia Saudita","SU-":"Egitto","ZS-":"Sudafrica","5Y-":"Kenya",
+ "ET-":"Etiopia","VH-":"Australia","ZK-":"Nuova Zelanda","ZL-":"Nuova Zelanda","9V-":"Singapore",
+ "HS-":"Thailandia","9M-":"Malesia","PK-":"Indonesia","RP-":"Filippine","VN-":"Vietnam","XY-":"Myanmar",
+ "S2-":"Bangladesh","4R-":"Sri Lanka","AP-":"Pakistan","EP-":"Iran","YI-":"Iraq","4X-":"Israele",
+ "OD-":"Libano","JY-":"Giordania","LV-":"Argentina","CC-":"Cile","HK-":"Colombia","OB-":"Perù",
+ "XA-":"Messico","XB-":"Messico","XC-":"Messico","PP-":"Brasile","PR-":"Brasile","PT-":"Brasile",
+ "C-F":"Canada","C-G":"Canada","B-":"Cina"};
+function flightCountry(a){
+  const r=String(a.r||"").trim().toUpperCase();
+  if(/^N[0-9]/.test(r)) return "Stati Uniti";
+  const keys=Object.keys(regCountry).sort((x,y)=>y.length-x.length);
+  for(const k of keys) if(r.startsWith(k)) return regCountry[k];
+  const hex=parseInt(String(a.hex||""),16);
+  if(Number.isFinite(hex)){
+    const ranges=[[0x300000,0x33FFFF,"Italia"],[0x340000,0x37FFFF,"Spagna"],[0x380000,0x3BFFFF,"Francia"],
+     [0x3C0000,0x3FFFFF,"Germania"],[0x400000,0x43FFFF,"Regno Unito"],[0x440000,0x447FFF,"Austria"],
+     [0x448000,0x44FFFF,"Belgio"],[0x458000,0x45FFFF,"Danimarca"],[0x460000,0x467FFF,"Finlandia"],
+     [0x468000,0x46FFFF,"Grecia"],[0x478000,0x47FFFF,"Norvegia"],[0x480000,0x487FFF,"Paesi Bassi"],
+     [0x488000,0x48FFFF,"Polonia"],[0x490000,0x497FFF,"Portogallo"],[0x4A0000,0x4A7FFF,"Svezia"],
+     [0x4B0000,0x4B7FFF,"Svizzera"],[0x4B8000,0x4BFFFF,"Turchia"],[0x4CA000,0x4CAFFF,"Irlanda"],
+     [0x780000,0x7BFFFF,"Cina"],[0x800000,0x83FFFF,"India"],[0x840000,0x87FFFF,"Giappone"],
+     [0xA00000,0xAFFFFF,"Stati Uniti"],[0xC00000,0xC3FFFF,"Canada"],[0xE00000,0xE3FFFF,"Argentina"],
+     [0xE40000,0xE7FFFF,"Brasile"],[0x7C0000,0x7FFFFF,"Australia"]];
+    for(const [lo,hi,name] of ranges) if(hex>=lo&&hex<=hi) return name;
+  }
+  return null;
+}
+const midCountry = {201:"Albania",202:"Andorra",203:"Austria",204:"Azzorre (Portogallo)",205:"Belgio",
+ 206:"Bielorussia",207:"Bulgaria",208:"Città del Vaticano",209:"Cipro",210:"Cipro",211:"Germania",
+ 212:"Cipro",213:"Georgia",214:"Moldova",215:"Malta",216:"Armenia",218:"Germania",219:"Danimarca",
+ 220:"Danimarca",224:"Spagna",225:"Spagna",226:"Francia",227:"Francia",228:"Francia",229:"Malta",
+ 230:"Finlandia",231:"Isole Fær Øer",232:"Regno Unito",233:"Regno Unito",234:"Regno Unito",
+ 235:"Regno Unito",236:"Gibilterra",237:"Grecia",238:"Croazia",239:"Grecia",240:"Grecia",241:"Grecia",
+ 242:"Marocco",243:"Ungheria",244:"Paesi Bassi",245:"Paesi Bassi",246:"Paesi Bassi",247:"Italia",
+ 248:"Malta",249:"Malta",250:"Irlanda",251:"Islanda",252:"Liechtenstein",253:"Lussemburgo",
+ 254:"Monaco",255:"Madeira (Portogallo)",256:"Malta",257:"Norvegia",258:"Norvegia",259:"Norvegia",
+ 261:"Polonia",262:"Montenegro",263:"Portogallo",264:"Romania",265:"Svezia",266:"Svezia",
+ 267:"Slovacchia",268:"San Marino",269:"Svizzera",270:"Cechia",271:"Turchia",272:"Ucraina",
+ 273:"Russia",274:"Macedonia del Nord",275:"Lettonia",276:"Estonia",277:"Lituania",278:"Slovenia",
+ 279:"Serbia",301:"Anguilla",303:"Alaska (Stati Uniti)",304:"Antigua e Barbuda",305:"Antigua e Barbuda",
+ 306:"Curaçao",307:"Aruba",308:"Bahamas",309:"Bahamas",310:"Bermuda",311:"Bahamas",312:"Belize",
+ 314:"Barbados",316:"Canada",319:"Isole Cayman",321:"Costa Rica",323:"Cuba",325:"Dominica",
+ 327:"Repubblica Dominicana",329:"Guadalupa (Francia)",330:"Grenada",331:"Groenlandia",332:"Guatemala",
+ 334:"Honduras",336:"Haiti",338:"Stati Uniti",339:"Giamaica",341:"Saint Kitts e Nevis",
+ 343:"Saint Lucia",345:"Messico",347:"Martinica (Francia)",348:"Montserrat",350:"Nicaragua",
+ 351:"Panama",352:"Panama",353:"Panama",354:"Panama",355:"Panama",356:"Panama",357:"Panama",
+ 358:"Porto Rico",359:"El Salvador",361:"Saint-Pierre e Miquelon",362:"Trinidad e Tobago",
+ 364:"Turks e Caicos",366:"Stati Uniti",367:"Stati Uniti",368:"Stati Uniti",369:"Stati Uniti",
+ 370:"Panama",371:"Panama",372:"Panama",373:"Panama",374:"Panama",375:"Saint Vincent e Grenadine",
+ 376:"Saint Vincent e Grenadine",377:"Saint Vincent e Grenadine",378:"Isole Vergini Britanniche",
+ 401:"Afghanistan",403:"Arabia Saudita",405:"Bangladesh",408:"Bahrein",410:"Bhutan",412:"Cina",
+ 413:"Cina",414:"Cina",416:"Taiwan",417:"Sri Lanka",419:"India",422:"Iran",423:"Azerbaigian",
+ 425:"Iraq",428:"Israele",431:"Giappone",432:"Giappone",434:"Turkmenistan",436:"Kazakistan",
+ 437:"Uzbekistan",438:"Giordania",440:"Corea del Sud",441:"Corea del Sud",443:"Palestina",
+ 445:"Corea del Nord",447:"Kuwait",450:"Libano",451:"Kirghizistan",453:"Macao",455:"Maldive",
+ 457:"Mongolia",459:"Nepal",461:"Oman",463:"Pakistan",466:"Qatar",468:"Siria",470:"Emirati Arabi Uniti",
+ 473:"Yemen",475:"Yemen",477:"Hong Kong",478:"Bosnia ed Erzegovina",501:"Terre Australi Francesi",
+ 503:"Australia",506:"Myanmar",508:"Brunei",510:"Micronesia",511:"Palau",512:"Nuova Zelanda",
+ 514:"Cambogia",515:"Cambogia",516:"Isola di Natale",518:"Isole Cook",520:"Figi",523:"Isole Cocos",
+ 525:"Indonesia",529:"Kiribati",531:"Laos",533:"Malesia",536:"Isole Marianne Settentrionali",
+ 538:"Isole Marshall",540:"Nuova Caledonia",542:"Niue",544:"Nauru",546:"Polinesia Francese",
+ 548:"Filippine",550:"Timor Est",553:"Papua Nuova Guinea",555:"Isole Pitcairn",557:"Isole Salomone",
+ 559:"Samoa",561:"Samoa Americane",563:"Singapore",564:"Singapore",565:"Singapore",566:"Singapore",
+ 567:"Thailandia",570:"Tonga",572:"Tuvalu",574:"Vietnam",576:"Vanuatu",577:"Vanuatu",
+ 578:"Wallis e Futuna",601:"Sudafrica",603:"Angola",605:"Algeria",607:"Saint Paul e Amsterdam",
+ 608:"Isola Ascensione",609:"Burundi",610:"Benin",611:"Botswana",612:"Repubblica Centrafricana",
+ 613:"Camerun",615:"Congo",616:"Comore",617:"Capo Verde",618:"Crozet",619:"Costa d'Avorio",
+ 620:"Comore",621:"Gibuti",622:"Egitto",624:"Etiopia",625:"Eritrea",626:"Gabon",627:"Ghana",
+ 629:"Gambia",630:"Guinea-Bissau",631:"Guinea Equatoriale",632:"Guinea",633:"Burkina Faso",
+ 634:"Kenya",635:"Kerguelen",636:"Liberia",637:"Liberia",638:"Sudan del Sud",642:"Libia",
+ 644:"Lesotho",645:"Mauritius",647:"Madagascar",649:"Mali",650:"Mozambico",654:"Mauritania",
+ 655:"Malawi",656:"Niger",657:"Nigeria",659:"Namibia",660:"Riunione",661:"Ruanda",662:"Sudan",
+ 663:"Senegal",664:"Seychelles",665:"Sant'Elena",666:"Somalia",667:"Sierra Leone",668:"São Tomé e Príncipe",
+ 669:"Eswatini",670:"Ciade",671:"Togo",672:"Tunisia",674:"Tanzania",675:"Uganda",676:"RD del Congo",
+ 677:"Tanzania",678:"Zambia",679:"Zimbabwe",701:"Argentina",710:"Brasile",720:"Bolivia",
+ 725:"Cile",730:"Colombia",735:"Ecuador",740:"Isole Falkland",745:"Guyana Francese",750:"Guyana",
+ 755:"Paraguay",760:"Perù",765:"Suriname",770:"Uruguay",775:"Venezuela"};
+function shipCountry(s){
+  const mid=parseInt(String(s.mmsi||"").slice(0,3),10);
+  return midCountry[mid] || null;
+}
+function satCountry(sat){
+  const n=String(sat.name||"").toUpperCase();
+  if(/ISS|ZARYA|NAUKA|POISK/.test(n)) return "Internazionale (ISS)";
+  if(/TIANGONG|TIANHE|WENTIAN|MENGTIAN/.test(n)) return "Cina";
+  if(/GALILEO|GSAT/.test(n)) return "Unione Europea";
+  if(/GLONASS|COSMOS.*GLONASS/.test(n)) return "Russia";
+  if(/BEIDOU|BDS/.test(n)) return "Cina";
+  if(/GPS|NAVSTAR/.test(n)) return "Stati Uniti";
+  if(/IRIDIUM/.test(n)) return "Stati Uniti";
+  if(/INTELSAT/.test(n)) return "Lussemburgo (Intelsat)";
+  if(/SPIRE|LEMUR/.test(n)) return "Stati Uniti";
+  if(/NOAA|GOES|JPSS|SUOMI|LANDSAT|TERRA|AQUA|AURA|HUBBLE|SWIFT|FERMI|CHANDRA/.test(n)) return "Stati Uniti";
+  if(/METEOSAT|MSG|METOP|SENTINEL|ENVISAT|ERS/.test(n)) return "Europa (ESA/EUMETSAT)";
+  if(/HIMAWARI|ALOS|JAXA|QZS|MICHIBIKI/.test(n)) return "Giappone";
+  if(/INSAT|GSAT|CARTOSAT|RISAT|OCEANSAT/.test(n)) return "India";
+  if(/FENGYUN|FY-|GAOFEN|YAOGAN/.test(n)) return "Cina";
+  if(/KOMPSAT|GEO-KOMPSAT/.test(n)) return "Corea del Sud";
+  if(/EUTELSAT|HOT BIRD/.test(n)) return "Francia (Eutelsat)";
+  if(/SES-|ASTRA/.test(n)) return "Lussemburgo (SES)";
+  if(/TURKSAT/.test(n)) return "Turchia";
+  if(/ARABSAT/.test(n)) return "Arabia Saudita (Arabsat)";
+  return null;
+}
+function countryLine(label, country){
+  return `<p>${label}: <strong>${esc(country || "Paese non disponibile")}</strong></p>`;
+}
+
+/* --- Foto nave (pigra, solo scheda aperta) ---
+   Verificato dal vivo 2026-12-30 con Origin GitHub Pages: la pagina
+   VesselFinder della nave via proxy CORS pubblici risponde 200 con
+   CORS * (corsproxy.link e corsproxy.site, ~52 KB) e contiene la
+   foto static.vesselfinder.net/ship-photo/... (JPEG 200, CORS *,
+   ~42 KB). Si estrae quell'URL, cache per MMSI, timeout breve,
+   credito/link fonte. Se non c'è foto o le rotte cadono: resta il
+   link esterno, niente attese né immagini inventate. */
+const shipPhotoCache = new Map();
+async function fetchText(url, timeout=7000){
+  const c=new AbortController(); const t=setTimeout(()=>c.abort(),timeout);
+  try{
+    const r=await fetch(url,{signal:c.signal});
+    if(!r.ok) throw new Error("HTTP "+r.status);
+    return await r.text();
+  } finally { clearTimeout(t); }
+}
+async function loadShipPhoto(s, token){
+  const el=$("#shipPhoto"); if(!el || !s.mmsi) return;
+  const key=String(s.mmsi);
+  let photo=shipPhotoCache.get(key);
+  if(photo===undefined){
+    const page=`https://www.vesselfinder.com/vessels/details/${encodeURIComponent(key)}`;
+    try{
+      const html=await Promise.any([
+        fetchText("https://corsproxy.link/?url="+encodeURIComponent(page)),
+        fetchText("https://corsproxy.site/?url="+encodeURIComponent(page))]);
+      const m=html.match(/https:\/\/static\.vesselfinder\.net\/ship-photo\/[A-Za-z0-9\-]+\/[0-9](?:\?v[0-9]+)?/);
+      photo=m ? {src:m[0], link:page} : null;
+    }catch(e){ photo=null; }
+    shipPhotoCache.set(key, photo);
+  }
+  if(token!==detailToken || !photo?.src) return;
+  el.innerHTML=`<figure class="ship-photo"><img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="Foto di ${esc(s.name||("MMSI "+key))}" src="${esc(photo.src)}">
+    <figcaption>Foto: <a href="${esc(photo.link)}" target="_blank" rel="noopener">VesselFinder</a></figcaption></figure>`;
+}
+
+/* --- Foto satellite (pigra, solo scheda aperta) ---
+   Wikipedia REST summary: CORS * verificato dal vivo 2026-12-30,
+   miniatura Wikimedia ~330px. Solo satelliti noti mappati a una
+   voce certa; per gli altri placeholder onesto, nessuna ricerca
+   generica che potrebbe mostrare il satellite sbagliato. */
+const satPhotoTitles = [
+  [/^ISS|ZARYA|NAUKA/, "International_Space_Station"],
+  [/HUBBLE/, "Hubble_Space_Telescope"],
+  [/TIANGONG|TIANHE/, "Tiangong_space_station"],
+  [/NOAA/, "NOAA_(satellite)"],
+  [/GOES/, "Geostationary_Operational_Environmental_Satellite"],
+  [/METEOSAT|MSG/, "Meteosat"],
+  [/METOP/, "MetOp"],
+  [/SENTINEL-1/, "Sentinel-1"],[/SENTINEL-2/, "Sentinel-2"],[/SENTINEL-3/, "Sentinel-3"],
+  [/GALILEO|GSAT/, "Galileo_(satellite_navigation)"],
+  [/GPS|NAVSTAR/, "Global_Positioning_System"],
+  [/GLONASS/, "GLONASS"],
+  [/BEIDOU/, "BeiDou"],
+  [/IRIDIUM/, "Iridium_satellite_constellation"],
+  [/INTELSAT/, "Intelsat"],
+  [/HIMAWARI/, "Himawari_8"],
+  [/LANDSAT/, "Landsat_program"],
+  [/TERRA/, "Terra_(satellite)"],[/AQUA/, "Aqua_(satellite)"],
+  [/SWIFT/, "Neil_Gehrels_Swift_Observatory"],
+  [/FERMI/, "Fermi_Gamma-ray_Space_Telescope"],
+  [/CHANDRA/, "Chandra_X-ray_Observatory"],
+  [/ENVISAT/, "Envisat"],
+  [/SUOMI|JPSS/, "Suomi_NPP"]];
+const satPhotoCache = new Map();
+async function loadSatPhoto(sat, token){
+  const el=$("#satPhoto"); if(!el) return;
+  const hit=satPhotoTitles.find(([re])=>re.test(String(sat.name||"").toUpperCase()));
+  if(!hit){ el.innerHTML=`<p class="photo-none">Foto non disponibile per questo satellite.</p>`; return; }
+  const title=hit[1];
+  let photo=satPhotoCache.get(title);
+  if(photo===undefined){
+    try{
+      const d=await fetchJson(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,6000);
+      photo=d.thumbnail?.source ? {src:d.thumbnail.source, link:d.content_urls?.desktop?.page||("https://en.wikipedia.org/wiki/"+title)} : null;
+    }catch(e){ photo=null; }
+    satPhotoCache.set(title, photo);
+  }
+  if(token!==detailToken) return;
+  el.innerHTML=photo?.src
+    ? `<figure class="sat-photo"><img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="Foto di ${esc(sat.name)}" src="${esc(photo.src)}">
+       <figcaption>Foto: <a href="${esc(photo.link)}" target="_blank" rel="noopener">Wikipedia/Wikimedia</a></figcaption></figure>`
+    : `<p class="photo-none">Foto non disponibile per questo satellite.</p>`;
+}
+
 /* --- Satelliti: elementi orbitali CelesTrak + propagazione locale ---
    Fonti verificate dal vivo 2026-12-29 (Origin GitHub Pages, CORS *,
    senza chiave): CelesTrak GP JSON gruppi stations (7 KB), weather
@@ -2661,17 +2873,20 @@ function drawSatOrbit(sat){
     color:satCats[sat.category].color, weight:1, opacity:.5, fillOpacity:.05}).addTo(routeLayer);
 }
 function showSat(sat){
-  detailToken++;
+  const token=++detailToken;
   selected = {kind:"sat", id:String(sat.norad)}; selectedRoute = null; selectedShipRoute = null; detailOpenSince = Date.now();
   trailLayer.clearLayers();
   $("#detailBody").innerHTML = `<h2>${icon("satellite","ic-detail sat")}${esc(sat.name)}</h2>
     <p>${esc(satCats[sat.category].label)} · NORAD ${esc(sat.norad)}</p>
+    ${countryLine("Paese/operatore", satCountry(sat))}
+    <div id="satPhoto"></div>
     <p id="satLive"></p>
     ${distanceText(sat.lat, sat.lon)}
     <p><small>Orbita tratteggiata: giro completo stimato dagli elementi orbitali CelesTrak propagati nel browser. Cerchio: zona da cui è sopra l'orizzonte.</small></p>
     ${detailActionsHtml("sat", String(sat.norad), sat.name)}`;
   $("#detail").hidden = false;
   bindDetailActions("sat", String(sat.norad), sat.name);
+  loadSatPhoto(sat, token);
   syncSatDetail(true);
 }
 let satOrbitAt = 0;
@@ -2891,6 +3106,7 @@ function closePlModal(value){
 }
 function initPlModal(){
   $("#plModalCancel").onclick = ()=>closePlModal(null);
+  $("#plModalClose").onclick = ()=>closePlModal(null);
   $("#plModalOk").onclick = ()=>{
     const inp = $("#plModalInput");
     closePlModal(inp.hidden ? true : inp.value);

@@ -24,7 +24,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261230d">
+  <link rel="stylesheet" href="style.css?v=20261230e">
 </head>
 <body>
   <main id="app">
@@ -96,6 +96,9 @@
     </div>
 
     <section id="panel" class="panel glass" aria-label="Ricerca e filtri">
+      <div class="settings-head"><div><h2>Filtri</h2><p>Ricerca, regioni e tipi di mezzo.</p></div>
+      <button id="filtersClose" class="close-btn" type="button" aria-label="Chiudi filtri"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+      <div class="panel-scroll">
       <div class="search-row">
         <input id="search" type="search" inputmode="search" autocomplete="off" placeholder="Cerca AZ610 o registrazione…">
         <button id="searchBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-search"></use></svg>Cerca</button>
@@ -140,7 +143,8 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230d · playlist tipizzate · sagome per tipo · meteo a zone</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230e · X fissa · foto navi/satelliti · paese in scheda</p>
+      </div>
     </section>
 
     <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni" role="dialog" aria-modal="false">
@@ -263,6 +267,7 @@
 
     <div id="plModal" class="pl-modal closed" role="dialog" aria-modal="true" aria-labelledby="plModalTitle">
       <div class="pl-modal-card glass">
+        <button id="plModalClose" class="close-btn pl-modal-close" type="button" aria-label="Chiudi"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button>
         <h2 id="plModalTitle">Playlist</h2>
         <p id="plModalMsg"></p>
         <input id="plModalInput" type="text" maxlength="40" hidden>
@@ -284,6 +289,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261230d"></script>
+  <script defer src="app.js?v=20261230e"></script>
 </body>
 </html>

@@ -359,3 +359,31 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .ship-photo-link{display:inline-flex;align-items:center;gap:7px;color:#38d6e8;
   font-weight:750;text-decoration:none}
 .ship-photo-link:hover{text-decoration:underline}
+
+/* ---------- Build 20261230e: X fissa su ogni finestra ----------
+   Ogni pannello: header fuori dall'area scroll (flex colonna,
+   overflow hidden), contenuto che scorre sotto. La X resta sempre
+   in alto a destra, anche scorrendo. Scheda mezzo: X assoluta
+   sopra il corpo che scorre. Modale: X fissa sulla card. */
+.panel{display:flex;flex-direction:column;overflow:hidden;padding:0}
+.settings-head{flex:none;position:relative;z-index:2;background:var(--panel-solid);
+  border-radius:22px 22px 0 0}
+.panel-scroll{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  padding:13px;scrollbar-width:thin;min-height:0}
+.share-body{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  padding:14px;min-height:0}
+.settings-scroll{min-height:0}
+.detail{overflow:hidden;padding:0}
+#detailBody{overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  max-height:42dvh;padding:16px 46px 15px 16px;scrollbar-width:thin}
+.detail-close{position:absolute;z-index:3;top:10px;right:10px;
+  box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.pl-modal-card{position:relative}
+.pl-modal-close{position:absolute;top:12px;right:12px;z-index:2}
+.pl-modal-card h2{padding-right:48px}
+.ship-photo,.sat-photo{margin:8px 0;border-radius:14px;overflow:hidden;
+  border:1px solid var(--border);background:var(--chip)}
+.ship-photo img,.sat-photo img{display:block;width:100%;max-height:200px;object-fit:cover}
+.ship-photo figcaption,.sat-photo figcaption{font-size:11px;color:var(--muted);padding:5px 9px}
+.ship-photo figcaption a,.sat-photo figcaption a{color:var(--muted)}
+.photo-none{color:var(--muted);font-size:12.5px}
