@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230g";
+const BUILD = "20261230h";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -160,9 +160,37 @@ function famousLine(name){
 function categoryLine(label){
   return `<p>Categoria: <strong>${esc(label)}</strong></p>`;
 }
-const activeFlights = new Set(Object.keys(flightCats));
-const activeShips = new Set(Object.keys(shipCats));
-const activeSats = new Set(Object.keys(satCats));
+/* Filtri persistenti per modalità (build h): salviamo le categorie
+   NASCOSTE, così una categoria nuova aggiunta in futuro nasce visibile
+   senza perdere le scelte esistenti. Zoom/refresh/watchdog non devono
+   mai azzerarli: solo l'utente, col pulsante "Azzera filtri". */
+const FILTERS_KEY = "waradar-filters-v1";
+function loadHiddenFilters(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(FILTERS_KEY)||"null");
+    if(raw && typeof raw==="object") return {
+      voli: Array.isArray(raw.voli)?raw.voli:[], navi: Array.isArray(raw.navi)?raw.navi:[],
+      satelliti: Array.isArray(raw.satelliti)?raw.satelliti:[] };
+  }catch(e){}
+  return {voli:[],navi:[],satelliti:[]};
+}
+const hiddenFilters = loadHiddenFilters();
+function activeFromHidden(cats, hidden){
+  const hid = new Set(hidden.filter(k=>cats[k]));
+  return new Set(Object.keys(cats).filter(k=>!hid.has(k)));
+}
+const activeFlights = activeFromHidden(flightCats, hiddenFilters.voli);
+const activeShips = activeFromHidden(shipCats, hiddenFilters.navi);
+const activeSats = activeFromHidden(satCats, hiddenFilters.satelliti);
+function saveFilters(){
+  try{
+    localStorage.setItem(FILTERS_KEY, JSON.stringify({
+      voli: Object.keys(flightCats).filter(k=>!activeFlights.has(k)),
+      navi: Object.keys(shipCats).filter(k=>!activeShips.has(k)),
+      satelliti: Object.keys(satCats).filter(k=>!activeSats.has(k))
+    }));
+  }catch(e){}
+}
 let flights = new Map(), ships = new Map(), satellites = new Map();
 /* Cache persistente mezzi recenti: alla riapertura la mappa è già popolata
    mentre la copertura si ricarica in background. Solo campi essenziali. */
@@ -1548,7 +1576,8 @@ function makeChips(el, cats, active, kind){
   for(const [key,cat] of Object.entries(cats)){
     const b=document.createElement("button"); b.type="button"; b.dataset.kind=kind; b.dataset.key=key;
     b.innerHTML=`<span class="dot" style="background:${cat.color}"></span>${cat.label}<span class="count" id="count-${kind}-${key}">0</span>`;
-    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); updateHidden(); forceNextCount=true; renderMarkers(true); };
+    b.classList.toggle("off",!active.has(key));
+    b.onclick=()=>{ active.has(key)?active.delete(key):active.add(key); b.classList.toggle("off",!active.has(key)); saveFilters(); updateHidden(); forceNextCount=true; renderMarkers(true); };
     el.appendChild(b);
   }
 }
@@ -2310,20 +2339,23 @@ function showShip(s){
 
 /* ---------- Diagnostica e auto-recupero (build 20261230c) ----------
    Se dopo 8 s in area ci sono 0 mezzi (o mezzi presenti ma tutti
-   nascosti dai filtri), WAVRadar si aiuta da solo: azzera i filtri
-   nascosti con avviso, svuota cache/cooldown fonti e riprova con le
+   nascosti dai filtri), WAVRadar avvisa senza toccare i filtri utente
+   (build h); se non arriva nulla svuota cache/cooldown fonti e riprova con le
    rotte riordinate per salute. Massimo un recupero ogni 30 s. */
 let lastRecoveryAt = 0, watchdogTimer = null;
 function activeSet(){ return mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats; }
 function catsSet(){ return mode==="voli" ? flightCats : mode==="navi" ? shipCats : satCats; }
 function resetFilters(reason){
+  /* Build h: MAI azzerare i filtri in automatico (zoom/refresh/watchdog).
+     Solo azione esplicita dell'utente dal pulsante in Filtri. */
+  if(reason !== "manuale") return false;
   const act = activeSet(), cats = catsSet();
   const hidden = Object.keys(cats).length - act.size;
   if(!hidden) return false;
   for(const k of Object.keys(cats)) act.add(k);
   document.querySelectorAll("#flightFilters button,#shipFilters button,#satFilters button")
     .forEach(b=>b.classList.remove("off"));
-  updateHidden(); forceNextCount = true; renderMarkers(true);
+  saveFilters(); updateHidden(); forceNextCount = true; renderMarkers(true);
   setStatus(`Filtri azzerati (${hidden} categorie erano nascoste): mostro tutti i mezzi`);
   return true;
 }
@@ -2361,7 +2393,10 @@ function armWatchdog(gen){
     if(gen !== refreshGen || paused || document.hidden || mode==="satelliti") return;
     const all = countInArea(false), shown = countInArea(true);
     if(shown > 0) return;
-    if(all > 0){ resetFilters("watchdog"); return; } /* mezzi ci sono, filtri li nascondono */
+    if(all > 0){ /* mezzi ci sono ma i filtri utente li nascondono: avvisa, non azzerare */
+      setStatus(`Nessun mezzo visibile coi filtri attivi in quest'area (${all} nascosti dai filtri): apri Filtri per cambiarli`);
+      return;
+    }
     if(Date.now() - lastRecoveryAt < 30000) return;
     lastRecoveryAt = Date.now(); diag.recoveries++;
     fetchCache.clear(); sourceCooldown.clear(); emptyRetries = 0;
@@ -2397,8 +2432,12 @@ async function refresh(){
        lo status diceva "in quest'area 40 aerei" (totale in memoria) mentre il
        contatore mostrava 0 dopo un pan in area nuova. */
     const inArea = countInArea();
-    if(countInArea(false) > 0 && inArea === 0) resetFilters("refresh");
-    if(!countInArea(false)){
+    const allInArea = countInArea(false);
+    if(allInArea > 0 && inArea === 0){
+      /* Build h: zoom/refresh non azzerano MAI i filtri utente. */
+      emptyRetries = 0;
+      setStatus(`Nessun mezzo visibile coi filtri attivi in quest'area (${allInArea} nascosti dai filtri): apri Filtri per cambiarli`);
+    } else if(!allInArea){
       /* Area vuota: stato ONESTO (build z). Se le fonti hanno dato
          errore/limite richieste lo diciamo, invece di uno 0 muto o un
          "aggiornato" a vuoto; retry con backoff (8/16/32/60 s) per non

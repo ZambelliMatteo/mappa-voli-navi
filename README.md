@@ -4,6 +4,10 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230h — filtri mai azzerati da zoom o refresh
+
+Bug segnalato da Matteo: con filtri impostati, zoomando/allargando il sito si aggiornava e azzerava i filtri. Causa: il watchdog di auto-recupero (build a) e il refresh chiamavano `resetFilters` quando nell'area visibile c'erano mezzi ma nessuno delle categorie selezionate (tipico dopo uno zoom in un'area diversa). Ora i filtri utente non vengono **mai** azzerati in automatico: watchdog e refresh al massimo avvisano nello stato ("Nessun mezzo visibile coi filtri attivi… apri Filtri per cambiarli"); l'unico azzeramento è il pulsante esplicito "Azzera filtri". I filtri sono inoltre persistenti per modalità in `localStorage` (`waradar-filters-v1`, salvate le categorie nascoste, così categorie nuove future nascono visibili senza perdere le scelte).
+
 ## Funzioni
 
 - Mappa mondiale scura Leaflet + tile Esri World Dark Gray (dati OpenStreetMap), etichette solo da zoom 4 in su.
