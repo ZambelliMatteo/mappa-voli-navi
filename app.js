@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230k";
+const BUILD = "20261230l";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -3540,3 +3540,15 @@ if(shared.sel){ pendingSelection = shared.sel; pendingTries = 0; }
 if(settings.defaultWeather.length) applyDefaultWeather();
 refresh();
 console.info("WAVRadar build",BUILD);
+
+/* ---------- Build l: PWA installabile ----------
+   Service worker leggero (sw.js): serve per l'installabilita su Android
+   (WebAPK: i link del dominio possono aprirsi nell'app installata) e come
+   riserva offline della sola interfaccia. Dati live mai da cache vecchia:
+   il SW e network-first e ignora le richieste cross-origin. Su iOS i link
+   esterni possono comunque aprirsi in Safari: limite Apple, non del sito. */
+if("serviceWorker" in navigator && (location.protocol==="https:" || location.hostname==="localhost")){
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").then(reg => { reg.update().catch(()=>{}); }).catch(()=>{});
+  });
+}

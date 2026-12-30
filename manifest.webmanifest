@@ -1,1 +1,93 @@
-{"background_color":"#07111f","description":"WAVRadar: mappa mondiale interattiva con voli, navi, satelliti e meteo aggiornati in tempo reale.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"icon-512.png","type":"image/png"},{"purpose":"any","sizes":"180x180","src":"apple-touch-icon.png","type":"image/png"}],"lang":"it","name":"WAVRadar","orientation":"portrait","scope":"./","short_name":"WAVRadar","start_url":"./","theme_color":"#07111f"}
+{
+  "id": "./",
+  "name": "WAVRadar",
+  "short_name": "WAVRadar",
+  "description": "WAVRadar: mappa mondiale interattiva con voli, navi, satelliti e meteo aggiornati in tempo reale.",
+  "lang": "it",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "categories": [
+    "navigation",
+    "travel",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Voli",
+      "short_name": "Voli",
+      "url": "./?m=voli",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Navi",
+      "short_name": "Navi",
+      "url": "./?m=navi",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Satelliti",
+      "short_name": "Satelliti",
+      "url": "./?m=satelliti",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

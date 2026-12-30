@@ -4,6 +4,12 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261230l — app installabile (PWA): link e QR nell'app
+
+Richiesta di Matteo: inquadrando un QR o aprendo un link WAVRadar, se l'app è sulla Home deve aprirsi l'app installata, non il browser; senza app, il browser. Implementato il massimo possibile per una PWA su GitHub Pages: manifest completo (`id`, `scope`, `start_url`, `display: standalone`, icone `any` + `maskable` 192/512, scorciatoie Voli/Navi/Satelliti) e service worker leggero `sw.js` per l'installabilità Android. Il SW è **network-first** e mette in cache solo l'interfaccia (HTML/CSS/JS/icone/manifest) come riserva offline: dati live, tile e API cross-origin non vengono mai serviti da cache vecchia.
+
+Limiti onesti delle piattaforme: su **Android/Chrome**, con la PWA installata come WebAPK, i link del dominio `zambellimatteo.github.io/mappa-voli-navi/` possono essere catturati e aperti nell'app installata (comportamento deciso da Chrome/Android, non garantito per ogni app che apre il link). Su **iPhone/iOS**, anche con l'icona in Home, i link e QR esterni si aprono spesso comunque in Safari: è un limite Apple, non aggirabile da un sito statico; l'app a tutto schermo si apre dall'icona Home. Senza installazione, il link si apre normalmente nel browser su entrambe le piattaforme.
+
 ## Build 20261230h — filtri mai azzerati da zoom o refresh
 
 Bug segnalato da Matteo: con filtri impostati, zoomando/allargando il sito si aggiornava e azzerava i filtri. Causa: il watchdog di auto-recupero (build a) e il refresh chiamavano `resetFilters` quando nell'area visibile c'erano mezzi ma nessuno delle categorie selezionate (tipico dopo uno zoom in un'area diversa). Ora i filtri utente non vengono **mai** azzerati in automatico: watchdog e refresh al massimo avvisano nello stato ("Nessun mezzo visibile coi filtri attivi… apri Filtri per cambiarli"); l'unico azzeramento è il pulsante esplicito "Azzera filtri". I filtri sono inoltre persistenti per modalità in `localStorage` (`waradar-filters-v1`, salvate le categorie nascoste, così categorie nuove future nascono visibili senza perdere le scelte).
@@ -43,7 +49,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261230i` (visibile nel pannello filtri; asset con query `?v=20261230i` per evitare cache vecchie).
+Build corrente: `20261230l` (visibile nel pannello filtri; asset con query `?v=20261230l` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
