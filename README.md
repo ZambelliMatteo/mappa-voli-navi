@@ -336,3 +336,26 @@ Foto aereo verificata: `loadFlightPhoto` è chiamata solo da `showFlight` all'ap
 ## Build 20261230f — link stazioni e satelliti importanti
 
 Nella scheda satellite, per stazioni e satelliti importanti già mappati a una voce Wikipedia certa: link "Scheda su Wikipedia" e, dove verificato, link ufficiale (NASA per ISS/Hubble, ESA per Galileo, NOAA per NOAA/GOES/Suomi-NPP, EUMETSAT per Meteosat/MetOp, Copernicus per Sentinel, GPS.gov per GPS). Nessun link generico per i satelliti non mappati.
+
+## Build 20261230g — categorie per tipologia e personaggi famosi
+
+- **Categoria in scheda e filtri**: aerei Di linea / Cargo / Business-privati
+  jet / Privati leggeri / Elicotteri / Alianti-palloni / Droni / Militari /
+  Altri, dedotta da tipo ICAO, descrizione, operatore e categoria
+  emettitore ADS-B; navi Passeggeri / Cargo / Petroliere / Rimorchiatori /
+  Pesca / Diporto-yacht / Servizi-porto / Militari / Altre, dai codici
+  tipo AIS (testo vesselType di riserva). Satelliti già categorizzati.
+  Sagome dedicate per le nuove categorie.
+- **Personaggio famoso**: lista curata e corta di mezzi di personaggi
+  pubblici documentati da fonti pubbliche (jet: Elon Musk N628TS/N272BG,
+  Taylor Swift N621MM, Donald Trump N757AF, Drake N767CJ, Kim Kardashian
+  N1980K, Kylie Jenner N810KJ, Michael Jordan N236MJ, Bill Gates N887WM,
+  Oprah Winfrey N540W, Mark Zuckerberg N528AP, Air Force One; yacht per
+  IMO: Koru/Bezos, Azzam, Eclipse/Solaris/Luna/Abramovich, Dilbar/Usmanov,
+  Launchpad/Zuckerberg, Rising Sun/Geffen, Octopus/Paul Allen,
+  Christina O/Onassis, Nord/Mordashov). Sulla mappa sagoma **oro con alone
+  viola**, legenda "Personaggio famoso" in Filtri e riga "Associato a" in
+  scheda. Limite onesto: lista non completa, proprietà/uso possono
+  cambiare, alcuni bloccano il tracciamento e l'associazione non significa
+  che la persona sia a bordo. Nessun dato privato: solo personaggi
+  pubblici e mezzi già tracciati pubblicamente.

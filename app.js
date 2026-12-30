@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230f";
+const BUILD = "20261230g";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -93,6 +93,11 @@ sizeOverlays();
 const flightCats = {
   linea:{label:"Di linea", color:"#ffb02e"},
   cargo:{label:"Cargo", color:"#ff7a45"},
+  business:{label:"Business/privati jet", color:"#f472b6"},
+  privato:{label:"Privati leggeri", color:"#a3e635"},
+  elicotteri:{label:"Elicotteri", color:"#38d6e8"},
+  alianti:{label:"Alianti/palloni", color:"#facc15"},
+  droni:{label:"Droni", color:"#94a3b8"},
   militari:{label:"Militari", color:"#ff5c7a"},
   altri:{label:"Altri", color:"#e2e8f0"}
 };
@@ -100,9 +105,16 @@ const shipCats = {
   passeggeri:{label:"Passeggeri", color:"#38d6e8"},
   cargo:{label:"Cargo", color:"#2ee59d"},
   petroliere:{label:"Petroliere", color:"#c084fc"},
+  rimorchiatori:{label:"Rimorchiatori", color:"#f59e0b"},
+  pesca:{label:"Pesca", color:"#a3e635"},
+  diporto:{label:"Diporto/yacht", color:"#f472b6"},
+  servizi:{label:"Servizi/porto", color:"#7dd3fc"},
   militari:{label:"Militari", color:"#ff5c7a"},
   altre:{label:"Altre", color:"#e2e8f0"}
 };
+/* Mezzi di personaggi famosi (build g): sagoma ORO con alone viola,
+   distinta da ogni categoria; legenda in Filtri. */
+const FAMOUS_COLOR = "#ffd700", FAMOUS_HALO = "#a855f7";
 const satCats = {
   stazioni:{label:"Stazioni", color:"#facc15"},
   meteo:{label:"Meteo", color:"#38d6e8"},
@@ -110,6 +122,44 @@ const satCats = {
   osservazione:{label:"Osservazione/Scienza", color:"#2ee59d"},
   comunicazione:{label:"Comunicazione", color:"#ffb02e"}
 };
+
+/* --- Mezzi di personaggi famosi (build g) ---
+   Lista CURATA e corta: solo personaggi pubblici e mezzi già tracciati
+   pubblicamente e documentati da fonti pubbliche (registri FAA/AIS,
+   stampa, Wikipedia). "Associato a" non significa che la persona sia a
+   bordo: proprietà e uso possono cambiare, alcuni bloccano il
+   tracciamento. Se un mezzo non è in lista, niente indicazione. */
+const FAMOUS_JETS = {
+  "N628TS":"Elon Musk", "N272BG":"Elon Musk / SpaceX",
+  "N621MM":"Taylor Swift", "N757AF":"Donald Trump", "N725DT":"Donald Trump",
+  "N767CJ":"Drake (Air Drake)", "N1980K":"Kim Kardashian (Kim Air)",
+  "N810KJ":"Kylie Jenner", "N236MJ":"Michael Jordan",
+  "N887WM":"Bill Gates", "N540W":"Oprah Winfrey", "N528AP":"Mark Zuckerberg",
+  "92-9000":"Air Force One (Presidente USA)", "82-8000":"Air Force One (Presidente USA)"
+};
+const FAMOUS_SHIPS_IMO = {
+  "9857298":"Jeff Bezos (yacht Koru)", "9693367":"Famiglia reale degli Emirati Arabi Uniti (yacht Azzam)",
+  "1009613":"Roman Abramovich (yacht Eclipse)", "9819820":"Roman Abramovich (yacht Solaris)",
+  "1010222":"Roman Abramovich (yacht Luna)", "9661792":"Alisher Usmanov (yacht Dilbar, attribuito)",
+  "9857511":"Mark Zuckerberg (yacht Launchpad)", "8982307":"David Geffen (yacht Rising Sun)",
+  "1007213":"costruito per Paul Allen (yacht Octopus)", "8963818":"fu di Aristotele Onassis (yacht Christina O)",
+  "9853785":"Alexei Mordashov (yacht Nord)"
+};
+const FAMOUS_SHIPS_MMSI = { "319225400":"Jeff Bezos (yacht Koru)", "248383000":"fu di Aristotele Onassis (yacht Christina O)", "319866000":"costruito per Paul Allen (yacht Octopus)" };
+function famousFlight(a){
+  const reg = String(a?.r || "").trim().toUpperCase();
+  return FAMOUS_JETS[reg] || null;
+}
+function famousShip(s){
+  return FAMOUS_SHIPS_IMO[String(s?.imo || "").trim()] || FAMOUS_SHIPS_MMSI[String(s?.mmsi || "").trim()] || null;
+}
+function famousLine(name){
+  if(!name) return "";
+  return `<p class="famous-line"><span class="famous-dot" aria-hidden="true"></span>Associato a: <strong>${esc(name)}</strong><br><small>Mezzo noto da fonti pubbliche: proprietà e uso possono cambiare e non significa che la persona sia a bordo.</small></p>`;
+}
+function categoryLine(label){
+  return `<p>Categoria: <strong>${esc(label)}</strong></p>`;
+}
 const activeFlights = new Set(Object.keys(flightCats));
 const activeShips = new Set(Object.keys(shipCats));
 const activeSats = new Set(Object.keys(satCats));
@@ -128,7 +178,7 @@ function persistFlights(){
   clearTimeout(persistTimer);
   persistTimer = setTimeout(()=>{
     try{
-      const items=[...flights.values()].sort((a,b)=>b.seenAt-a.seenAt).slice(0,1800).map(a=>({hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,alt_baro:a.alt_baro,category:a.category,source:a.source,seenAt:a.seenAt}));
+      const items=[...flights.values()].sort((a,b)=>b.seenAt-a.seenAt).slice(0,1800).map(a=>({hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,alt_baro:a.alt_baro,desc:a.desc,ownOp:a.ownOp,emitter:a.emitter,category:a.category,source:a.source,seenAt:a.seenAt}));
       localStorage.setItem("mappa-voli-cache", JSON.stringify({t:Date.now(),items}));
     }catch(e){}
   }, 8000);
@@ -428,11 +478,26 @@ const cargoPrefixes = new Set(["FDX","UPS","GTI","CLX","BOX","ABW","MPH","NCA","
 const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","SAM","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
 const militaryTypes = new Set(["C17","C130","C30J","A400","K35R","KC35","KC10","K35E","C5M","C5","E3CF","E3TF","E6","P8","P3","EP3","RC35","U2","RQ4","MQ9","F16","F15","F18","F35","F22","EUFI","TOR","RFAL","GRIP","A10","B52","B1","B2","T38","T6","H47","H60","H64","NH90","EH10","A109","AS32","C295","C27J","CN35","AT72","P180"]);
 const heliTypes = new Set(["H47","H60","H64","NH90","EH10","A109","AS32","B06","B407","B412","EC35","EC45","H135","H145","H500","R44","R66","S76","S92","AW13","AW16","AW18","MI8","MI17","UH1","CH47","V22"]);
+/* Categorie aerei (build g): da tipo ICAO, descrizione, operatore e
+   categoria emettitore ADS-B (A1 leggeri, A7 rotorcraft, B1 aliante,
+   B2 pallone, B4 ultraleggero, B6 UAV). Ordine: militare e forme
+   speciali prima, poi uso (cargo/linea/business/privato). */
+const businessTypes = new Set(["GLF4","GLF5","GLF6","GL7T","GLEX","GL5T","CL30","CL35","CL60","C25A","C25B","C25C","C510","C525","C550","C56X","C560","C680","C68A","C750","LJ35","LJ40","LJ45","LJ60","LJ70","LJ75","H25B","H25C","HA4T","BE40","PRM1","EA50","E50P","E55P","E545","E550","F2TH","FA50","FA7X","FA8X","F900","HDJT","SF50","PC24","ASTR","GALX","G150","G280","BE9L","B350","PC12","TBM7","TBM8","TBM9"]);
+const gliderTypes = new Set(["GLID","ASW","ASG","DG40","DG80","LS4","LS6","LS8","VENT","DISC","NIMB","ARCU","SZD","LAK","ASH","GP15","JS1","JS3"]);
+const droneTypes = new Set(["MQ9","RQ4","MQ1","MQ8","TB2","AKIN","HERON","SHAD","SCAN","PUMA","WASP"]);
 function classifyFlight(a, militaryIds){
   const flight=(a.flight||"").trim().toUpperCase(), prefix=flight.slice(0,3), type=(a.t||"").toUpperCase();
+  const desc=(a.desc||""), own=(a.ownOp||""), emitter=(a.category||a.emitter||"").toUpperCase();
   if(militaryIds.has((a.hex||"").toLowerCase()) || militaryPrefixes.has(prefix) || militaryTypes.has(type) || a.dbFlags===1) return "militari";
-  if(cargoPrefixes.has(prefix) || /cargo|freight|logistics/i.test(a.ownOp||"")) return "cargo";
+  if(emitter==="B6" || droneTypes.has(type) || /\b(uav|drone|unmanned)\b/i.test(desc)) return "droni";
+  if(emitter==="A7" || heliTypes.has(type) || /helicopter|rotorcraft/i.test(desc)) return "elicotteri";
+  if(emitter==="B1" || emitter==="B2" || gliderTypes.has(type) || /glider|sailplane|balloon/i.test(desc)) return "alianti";
+  if(cargoPrefixes.has(prefix) || /cargo|freight|logistics/i.test(own)) return "cargo";
   if(/^[A-Z]{3}\d/.test(flight)) return "linea";
+  if(businessTypes.has(type) || /gulfstream|global (express|7500|6000|5000)|challenger|falcon|citation|learjet|phenom|praetor|hawker|vision jet|pc-24|king air|pilatus pc-12|tbm/i.test(desc)
+     || /netjets|flexjet|vistajet|charter|air taxi/i.test(own)) return "business";
+  if(emitter==="A1" || emitter==="B4" || /cessna 1|cessna 2|piper|beechcraft bonanza|diamond da|cirrus|mooney|robin|tecnam|ultralight|microlight/i.test(desc)
+     || /^[A-Z]{1,2}-[A-Z]{3,4}$/.test(flight) || /^N\d/.test(flight)) return "privato";
   return "altri";
 }
 const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
@@ -501,7 +566,7 @@ async function loadFlights(signal){
     for(const a of data.ac||data.aircraft||[]){
       if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
       const item = {hex:a.hex, flight:a.flight, r:a.r, t:a.t, lat:a.lat, lon:a.lon,
-        track:a.track, gs:a.gs, alt_baro:a.alt_baro,
+        track:a.track, gs:a.gs, alt_baro:a.alt_baro, desc:a.desc, ownOp:a.ownOp, emitter:a.category,
         category:classifyFlight(a,militaryIds), source:label, seenAt:Date.now(), _h:stableHash(a.hex)};
       /* Dedupe multi-fonte: vince la posizione più fresca (seen_pos). */
       const prev = found.get(a.hex.toLowerCase());
@@ -676,7 +741,7 @@ function startCoverageQueue(missing, radius, militaryIds){
         for(const a of data.ac||data.aircraft||[]){
           if(typeof a.lat!=="number"||typeof a.lon!=="number"||!a.hex) continue;
           flights.set(a.hex.toLowerCase(), {hex:a.hex, flight:a.flight, r:a.r, t:a.t, lat:a.lat, lon:a.lon,
-            track:a.track, gs:a.gs, alt_baro:a.alt_baro,
+            track:a.track, gs:a.gs, alt_baro:a.alt_baro, desc:a.desc, ownOp:a.ownOp, emitter:a.category,
             category:classifyFlight(a,militaryIds), source:route.label, seenAt:Date.now(), _h:stableHash(a.hex)});
         }
         coverageLoaded++;
@@ -690,18 +755,28 @@ function startCoverageQueue(missing, radius, militaryIds){
   };
   coverageTimer = setTimeout(step, 4000);
 }
-function shipCategory(type){
-  const t=Number(type);
-  if(t===35) return "militari";
-  if(t>=60&&t<=69) return "passeggeri";
-  if(t>=80&&t<=89) return "petroliere";
-  if(t>=70&&t<=79) return "cargo";
+/* Categorie navi (build g) dai codici tipo AIS: 30 pesca, 31/32 traino,
+   33 draga, 34 immersioni, 35 militare, 36 vela, 37 diporto, 40 alta
+   velocità, 50 pilota, 51 soccorso, 52 rimorchiatore, 53 tender porto,
+   54 antinquinamento, 55 forze ordine, 58 medica, 59 speciale,
+   60-69 passeggeri, 70-79 cargo, 80-89 cisterna. Testo vesselType
+   come riserva quando il codice manca. */
+function shipCategory(type, vesselType){
+  const t=Number(type), vt=(vesselType||"").toLowerCase();
+  if(t===35 || /military|naval|warship/.test(vt)) return "militari";
+  if(t>=60&&t<=69 || t===40 || /passenger|ferry|cruise|high speed/.test(vt)) return "passeggeri";
+  if(t>=80&&t<=89 || /tanker/.test(vt)) return "petroliere";
+  if(t>=70&&t<=79 || /cargo|container|bulk|general cargo/.test(vt)) return "cargo";
+  if(t===31||t===32||t===52 || /tug|towing/.test(vt)) return "rimorchiatori";
+  if(t===30 || /fishing/.test(vt)) return "pesca";
+  if(t===36||t===37 || /pleasure|sailing|yacht/.test(vt)) return "diporto";
+  if([33,34,50,51,53,54,55,58,59].includes(t) || /pilot|search and rescue|dredg|port tender|law enforcement|medical|anti-pollution|diving/.test(vt)) return "servizi";
   return "altre";
 }
 function addShip(found,s){
   if(!s.mmsi||typeof s.lat!=="number"||typeof s.lon!=="number") return;
   const old=found.get(String(s.mmsi));
-  found.set(String(s.mmsi), {...old,...s, category:shipCategory(s.type), seenAt:Date.now()});
+  found.set(String(s.mmsi), {...old,...s, category:shipCategory(s.type, s.vesselType), seenAt:Date.now()});
 }
 /* Backoff per fonte: su 429 la fonte riposa (raddoppia fino a 10 min)
    e le altre coprono; niente martellamento che prolunga il rate-limit. */
@@ -882,12 +957,32 @@ function drawFlightShape(ctx, cat, type, s, color){
     ctx.quadraticCurveTo(-u*.42,-u*.7,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
     if(detail){ ctx.fillStyle = "rgba(2,8,18,.8)";
     for(const x of [-.72,-.45,.45,.72]){ ctx.beginPath(); ctx.arc(u*x,u*.32,u*.1,0,7); ctx.fill(); } }
-  } else if(cat === "altri" && heliTypes.has((type||"").toUpperCase())){ /* elicottero */
+  } else if(cat === "elicotteri" || (cat === "altri" && heliTypes.has((type||"").toUpperCase()))){ /* elicottero */
     ctx.ellipse(0,-u*.15,u*.34,u*.55,0,0,7); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0,u*.3); ctx.lineTo(u*.12,u); ctx.lineTo(-u*.12,u); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = color; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(-u,-u*.2); ctx.lineTo(u,-u*.2); ctx.moveTo(0,-u); ctx.lineTo(0,u*.55); ctx.stroke();
-  } else if(cat === "altri"){ /* piccolo aereo a elica */
+  } else if(cat === "droni"){ /* quadricottero: X con 4 rotori */
+    ctx.strokeStyle = color; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(-u*.7,-u*.7); ctx.lineTo(u*.7,u*.7); ctx.moveTo(u*.7,-u*.7); ctx.lineTo(-u*.7,u*.7); ctx.stroke();
+    for(const [x,y] of [[-.7,-.7],[.7,-.7],[-.7,.7],[.7,.7]]){ ctx.beginPath(); ctx.arc(u*x,u*y,u*.3,0,7); ctx.fill(); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(0,0,u*.22,0,7); ctx.fillStyle="#fff"; ctx.fill();
+  } else if(cat === "alianti"){ /* aliante: ala lunghissima e dritta */
+    ctx.moveTo(0,-u*.9); ctx.quadraticCurveTo(u*.14,-u*.5,u*.13,u*.55);
+    ctx.lineTo(u*.42,u*.92); ctx.lineTo(u*.42,u); ctx.lineTo(0,u*.82);
+    ctx.lineTo(-u*.42,u); ctx.lineTo(-u*.42,u*.92); ctx.lineTo(-u*.13,u*.55);
+    ctx.quadraticCurveTo(-u*.14,-u*.5,0,-u*.9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.rect(-u,-u*.32,u*2,u*.16); ctx.fill(); ctx.stroke();
+  } else if(cat === "business"){ /* jet privato: fusoliera corta, motori in coda */
+    ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.3,-u*.6,u*.27,-u*.05);
+    ctx.lineTo(u*.95,u*.5); ctx.lineTo(u*.95,u*.72); ctx.lineTo(u*.27,u*.4);
+    ctx.lineTo(u*.3,u*.85); ctx.lineTo(u*.62,u); ctx.lineTo(0,u*.86);
+    ctx.lineTo(-u*.62,u); ctx.lineTo(-u*.3,u*.85); ctx.lineTo(-u*.27,u*.4);
+    ctx.lineTo(-u*.95,u*.72); ctx.lineTo(-u*.95,u*.5); ctx.lineTo(-u*.27,-u*.05);
+    ctx.quadraticCurveTo(-u*.3,-u*.6,0,-u); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if(detail){ ctx.fillStyle = "rgba(2,8,18,.85)";
+    for(const x of [-.42,.42]){ ctx.beginPath(); ctx.ellipse(u*x,u*.62,u*.13,u*.24,0,0,7); ctx.fill(); } }
+  } else if(cat === "privato" || cat === "altri"){ /* piccolo aereo a elica */
     ctx.moveTo(0,-u); ctx.quadraticCurveTo(u*.3,-u*.6,u*.28,0);
     ctx.lineTo(u*.85,u*.15); ctx.lineTo(u*.85,u*.38); ctx.lineTo(u*.28,u*.3);
     ctx.lineTo(u*.24,u*.75); ctx.lineTo(u*.55,u*.95); ctx.lineTo(0,u*.82);
@@ -948,6 +1043,29 @@ function drawShipShape(ctx, cat, s, color){
     ctx.fillRect(-u*.2,u*.05,u*.4,u*.4);
     ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(0,-u*.35); ctx.lineTo(0,-u*.85); ctx.stroke();
+  } else if(cat === "rimorchiatori"){ /* rimorchiatore: scafo corto e tozzo */
+    hull(.52, .82);
+    if(!detail) return;
+    ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-u*.3,-u*.35,u*.6,u*.55);
+    ctx.fillStyle = "rgba(2,8,18,.8)"; ctx.fillRect(-u*.16,u*.35,u*.32,u*.3);
+  } else if(cat === "pesca"){ /* peschereccio: scafo con albero e reti */
+    hull(.4, .95);
+    if(!detail) return;
+    ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fillRect(-u*.22,u*.25,u*.44,u*.45);
+    ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0,-u*.7); ctx.lineTo(0,u*.3);
+    ctx.moveTo(0,-u*.55); ctx.lineTo(-u*.55,u*.15); ctx.moveTo(0,-u*.55); ctx.lineTo(u*.55,u*.15); ctx.stroke();
+  } else if(cat === "diporto"){ /* yacht: scafo affilato, ponte bianco */
+    hull(.3, 1.12);
+    if(!detail) return;
+    ctx.fillStyle = "rgba(255,255,255,.95)";
+    ctx.beginPath(); ctx.moveTo(0,-u*.75); ctx.lineTo(u*.2,-u*.1); ctx.lineTo(u*.2,u*.6);
+    ctx.lineTo(-u*.2,u*.6); ctx.lineTo(-u*.2,-u*.1); ctx.closePath(); ctx.fill();
+  } else if(cat === "servizi"){ /* servizio/porto: scafo con cabina alta */
+    hull(.42, .92);
+    if(!detail) return;
+    ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-u*.26,-u*.45,u*.52,u*.7);
+    ctx.fillStyle = "rgba(2,8,18,.8)"; ctx.fillRect(-u*.26,-u*.45,u*.52,u*.16);
   } else { /* altra imbarcazione: scafo semplice con cabina */
     hull(.36, .95);
     if(!detail) return;
@@ -992,7 +1110,7 @@ let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming
    stroke con save/translate/rotate. Generati pigri e riusati; la cache
    si svuota oltre 900 sprite (cambio zoom/misure). */
 const spriteCache = new Map();
-function vehicleSprite(kind, cat, type, s, headingDeg){
+function vehicleSprite(kind, cat, type, s, headingDeg, famous=false){
   if(diag.draw.spriteOff) return null;
   try{
     if(kind==="sat") s = Math.max(s, 14);
@@ -1000,7 +1118,7 @@ function vehicleSprite(kind, cat, type, s, headingDeg){
     const variant = kind==="flight"
       ? (cat==="altri" ? (heliTypes.has((type||"").toUpperCase()) ? "heli" : "prop") : cat)
       : cat;
-    const key = kind+"|"+variant+"|"+s+"|"+bucket;
+    const key = kind+"|"+variant+(famous?"-famous":"")+"|"+s+"|"+bucket;
     let sp = spriteCache.get(key);
     if(sp) return sp;
     /* Cache sprite contenuta: centinaia di canvas/context su iOS possono
@@ -1011,9 +1129,9 @@ function vehicleSprite(kind, cat, type, s, headingDeg){
     const c = canvas.getContext("2d");
     if(!c) throw new Error("contesto sprite non disponibile");
     c.scale(DPR, DPR); c.translate(dim/2, dim/2); c.rotate(bucket*10*Math.PI/180);
-    if(kind==="flight") drawFlightShape(c, cat, type, s, flightCats[cat].color);
+    if(kind==="flight") drawFlightShape(c, cat, type, s, famous ? FAMOUS_COLOR : flightCats[cat].color);
     else if(kind==="sat") drawSatShape(c, cat, Math.max(s,13), satCats[cat].color);
-    else drawShipShape(c, cat, s, shipCats[cat].color);
+    else drawShipShape(c, cat, s, famous ? FAMOUS_COLOR : shipCats[cat].color);
     sp = {canvas, dim};
     spriteCache.set(key, sp);
     return sp;
@@ -1027,12 +1145,12 @@ function vehicleSprite(kind, cat, type, s, headingDeg){
 }
 /* Fallback senza sprite: sagoma vettoriale disegnata direttamente sul
    canvas principale (o semplice triangolo se anche quella fallisce). */
-function drawShapeDirect(ctx, kind, it, s, x, y, headingDeg){
+function drawShapeDirect(ctx, kind, it, s, x, y, headingDeg, famous=false){
   ctx.save(); ctx.translate(x,y); ctx.rotate((headingDeg||0)*Math.PI/180);
   try{
-    if(kind==="flight") drawFlightShape(ctx, it.category, it.t, s, flightCats[it.category].color);
+    if(kind==="flight") drawFlightShape(ctx, it.category, it.t, s, famous ? FAMOUS_COLOR : flightCats[it.category].color);
     else if(kind==="sat") drawSatShape(ctx, it.category, Math.max(s,13), satCats[it.category].color);
-    else drawShipShape(ctx, it.category, s, shipCats[it.category].color);
+    else drawShipShape(ctx, it.category, s, famous ? FAMOUS_COLOR : shipCats[it.category].color);
   }catch(e){
     const color = kind==="flight" ? flightCats[it.category]?.color
       : kind==="sat" ? satCats[it.category]?.color : shipCats[it.category]?.color;
@@ -1126,9 +1244,15 @@ function drawVehicles(){
         : kind==="sat" ? (Number.isFinite(it.heading)?it.heading:0)
         : (Number.isFinite(it.heading) && it.heading !== 511 ? it.heading
            : Number.isFinite(it.cog) ? it.cog : 0);
-      const sp = vehicleSprite(kind, it.category, it.t, s, heading);
+      const famous = kind==="flight" ? famousFlight(it) : kind==="ship" ? famousShip(it) : null;
+      if(famous){ /* alone viola + sagoma oro: distinto da ogni categoria */
+        ctx.beginPath(); ctx.arc(x, y, s*0.78, 0, 7);
+        ctx.fillStyle = "rgba(168,85,247,.28)"; ctx.fill();
+        ctx.strokeStyle = FAMOUS_HALO; ctx.lineWidth = 2; ctx.stroke();
+      }
+      const sp = vehicleSprite(kind, it.category, it.t, s, heading, !!famous);
       if(sp) ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
-      else drawShapeDirect(ctx, kind, it, s, x, y, heading);
+      else drawShapeDirect(ctx, kind, it, s, x, y, heading, !!famous);
       drawnItems.push({x, y, item:it, kind});
       drawn++;
     }
@@ -1854,7 +1978,9 @@ async function showFlight(a){
   const name=(a.flight||a.r||a.hex||"Volo").trim();
   const body=$("#detailBody");
   body.innerHTML=`<h2>${icon("plane","ic-detail plane")}${esc(name)}</h2>
-    <p>${esc(flightCats[a.category].label)} · ${esc(a.t||"tipo non noto")} · ${esc(a.r||"registrazione non nota")}</p>
+    ${categoryLine(flightCats[a.category].label)}
+    <p>${esc(a.desc||a.t||"tipo non noto")}${a.desc&&a.t?" ("+esc(a.t)+")":""} · ${esc(a.r||"registrazione non nota")}</p>
+    ${famousLine(famousFlight(a))}
     ${countryLine("Paese di registrazione", flightCountry(a))}
     <p>Quota: <strong>${a.alt_baro==="ground"?"a terra":Number.isFinite(a.alt_baro)?Math.round(a.alt_baro*0.3048).toLocaleString("it-IT")+" m":"—"}</strong>
     · Velocità: <strong>${fmtSpeed(a.gs)}</strong>
@@ -2167,7 +2293,9 @@ function showShip(s){
   selected={kind:"ship",id:String(s.mmsi)}; selectedRoute=null; selectedShipRoute=null; detailOpenSince=Date.now();
   routeLayer.clearLayers();
   $("#detailBody").innerHTML=`<h2>${icon("ship","ic-detail ship")}${esc(s.name||("MMSI "+s.mmsi))}</h2>
-    <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
+    ${categoryLine(shipCats[s.category].label)}
+    <p>${s.vesselType?esc(s.vesselType)+" · ":""}MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
+    ${famousLine(famousShip(s))}
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong></p>
     ${countryLine("Bandiera", shipCountry(s))}
@@ -2361,7 +2489,7 @@ async function search(){
       if(feat){
         const p=feat.properties||{},c=feat.geometry.coordinates;
         const ship={mmsi:p.mmsi||feat.id,name:p.name,type:p.type,lat:c[1],lon:c[0],sog:p.sog,cog:p.cog,heading:p.heading,source:"Open Waters AIS",positionAt:p.position_at};
-        ship.category=shipCategory(ship.type); ships.set(String(ship.mmsi),ship);
+        ship.category=shipCategory(ship.type, ship.vesselType); ships.set(String(ship.mmsi),ship);
         map.setView([ship.lat,ship.lon],8); showShip(ship); setPanel(false); return;
       }
     }
