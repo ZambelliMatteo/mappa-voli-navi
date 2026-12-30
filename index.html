@@ -24,7 +24,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261230c">
+  <link rel="stylesheet" href="style.css?v=20261230d">
 </head>
 <body>
   <main id="app">
@@ -140,7 +140,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230c · caricamento robusto con diagnostica · sagome per tipo · meteo a zone</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261230d · playlist tipizzate · sagome per tipo · meteo a zone</p>
     </section>
 
     <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni" role="dialog" aria-modal="false">
@@ -226,8 +226,14 @@
       <div class="settings-head"><div><h2>Playlist</h2><p>Mezzi salvati su questo dispositivo, con stato attuale.</p></div>
       <button id="playlistsClose" class="close-btn" type="button" aria-label="Chiudi playlist"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
       <div class="settings-scroll">
-        <div class="pl-create"><input id="plNewName" type="text" maxlength="40" placeholder="Nome nuova playlist (es. Aerei preferiti)">
+        <div class="pl-type-switch" role="group" aria-label="Tipo nuova playlist">
+          <button type="button" data-pl-type="flight" aria-pressed="true"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plane"></use></svg>Aerei</button>
+          <button type="button" data-pl-type="ship" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-ship"></use></svg>Navi</button>
+          <button type="button" data-pl-type="sat" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-satellite"></use></svg>Satelliti</button>
+        </div>
+        <div class="pl-create"><input id="plNewName" type="text" maxlength="40" placeholder="Nome nuova playlist">
         <button id="plCreateBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"></use></svg>Crea</button></div>
+        <p id="plCreateErr" class="pl-err" role="status"></p>
         <label class="set-check"><span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bell"></use></svg>Avvisi a pagina aperta (partenze, atterraggi, salpi)</span><input id="plNotify" type="checkbox" role="switch"></label>
         <p class="limits">Le playlist restano nel browser di questo dispositivo. Gli avvisi funzionano solo mentre WAVRadar è aperto: a pagina chiusa servirebbe un server di notifiche push.</p>
         <div id="plList"></div>
@@ -251,8 +257,22 @@
       <button id="addToClose" class="close-btn" type="button" aria-label="Chiudi"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
       <div class="settings-scroll"><div id="addToList"></div>
       <div class="pl-create"><input id="addToNewName" type="text" maxlength="40" placeholder="Nuova playlist…">
-      <button id="addToCreateBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"></use></svg>Crea e aggiungi</button></div></div>
+      <button id="addToCreateBtn" type="button"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"></use></svg>Crea e aggiungi</button></div>
+      <p id="addToErr" class="pl-err" role="status"></p></div>
     </section>
+
+    <div id="plModal" class="pl-modal closed" role="dialog" aria-modal="true" aria-labelledby="plModalTitle">
+      <div class="pl-modal-card glass">
+        <h2 id="plModalTitle">Playlist</h2>
+        <p id="plModalMsg"></p>
+        <input id="plModalInput" type="text" maxlength="40" hidden>
+        <p id="plModalErr" class="pl-err" role="status"></p>
+        <div class="pl-modal-actions">
+          <button id="plModalCancel" type="button">Annulla</button>
+          <button id="plModalOk" type="button" class="primary">Conferma</button>
+        </div>
+      </div>
+    </div>
 
     <footer class="weatherbar glass" aria-label="Meteo">
       <strong>Meteo</strong>
@@ -264,6 +284,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261230c"></script>
+  <script defer src="app.js?v=20261230d"></script>
 </body>
 </html>

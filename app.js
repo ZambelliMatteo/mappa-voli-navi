@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230c";
+const BUILD = "20261230d";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2168,7 +2168,7 @@ function showShip(s){
     <p>${esc(shipCats[s.category].label)}${s.vesselType?" · "+esc(s.vesselType):""} · MMSI ${esc(s.mmsi)}${s.imo?" · IMO "+esc(s.imo):""}</p>
     <p>Velocità: <strong>${fmtSpeed(Number(s.sog),1)}</strong>
     · Rotta: <strong>${Number.isFinite(s.cog)?Math.round(s.cog)+"°":"—"}</strong></p>
-    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
+    ${distanceText(s.lat,s.lon)}<p id="shipRouteInfo"></p><p><a class="ship-photo-link" href="https://www.vesselfinder.com/vessels/details/${encodeURIComponent(s.mmsi)}" target="_blank" rel="noopener">${icon("image","ic-sm")}Foto della nave su VesselFinder</a></p><p>Fonte: ${esc(s.source||"AIS")}${s.positionAt?" · posizione "+esc(new Date(s.positionAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})):""}</p>
     ${detailActionsHtml("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi))}`;
   $("#detail").hidden=false;
   bindDetailActions("ship",String(s.mmsi),s.name||("MMSI "+s.mmsi));
@@ -2772,17 +2772,140 @@ function initShare(){
   });
 }
 
-/* --- Playlist preferiti (localStorage, più playlist con nomi liberi) ---
-   Centro dell'esperienza: mezzi salvati nel browser con stato attuale.
-   Avvisi Notification solo a pagina aperta e con permesso: a pagina
-   chiusa servirebbe un server push, che un sito statico non ha. */
+/* --- Playlist preferiti TIPIZZATE (localStorage) ---
+   Ogni playlist ha un tipo: aerei, navi o satelliti. Un mezzo può
+   stare solo in playlist del suo tipo (prima un aereo poteva finire
+   in "Navi da seguire": screenshot Matteo 2026-12-30). Migrazione
+   dei dati esistenti: tipo dedotto da nome/contenuto, mezzi di tipo
+   sbagliato spostati nella playlist giusta, duplicati rimossi.
+   Rinomina/elimina/crea con modale custom scura in stile sito:
+   niente prompt/confirm nativi bianchi di iOS. */
 const PLAYLISTS_KEY = "waradar-playlists-v1";
-let playlists = [];
-try{ playlists = JSON.parse(localStorage.getItem(PLAYLISTS_KEY)||"[]"); if(!Array.isArray(playlists)) playlists = []; }catch(e){ playlists = []; }
-if(!playlists.length) playlists = [{id:"pl1", name:"Aerei preferiti", items:[]}, {id:"pl2", name:"Navi da seguire", items:[]}];
+const PL_TYPES = {
+  flight:{label:"Aerei", singular:"aereo", icon:"plane", defName:"Aerei preferiti"},
+  ship:{label:"Navi", singular:"nave", icon:"ship", defName:"Navi da seguire"},
+  sat:{label:"Satelliti", singular:"satellite", icon:"satellite", defName:"Satelliti preferiti"}
+};
+function inferPlaylistType(pl){
+  if(pl && PL_TYPES[pl.type]) return pl.type;
+  const name = String(pl?.name||"").toLowerCase();
+  if(/satell|orbit|\biss\b/.test(name)) return "sat";
+  if(/nav|ship|mare|barc/.test(name)) return "ship";
+  if(/aere|vol|flight|plane|jet/.test(name)) return "flight";
+  const counts = {flight:0, ship:0, sat:0};
+  for(const it of pl?.items||[]) if(it && counts[it.kind]!==undefined) counts[it.kind]++;
+  const best = Object.entries(counts).sort((a,b)=>b[1]-a[1])[0];
+  return best && best[1] > 0 ? best[0] : "flight";
+}
+function migratePlaylists(raw, ensureDefaults){
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [], moved = [];
+  for(const pl of list){
+    if(!pl || typeof pl!=="object") continue;
+    const type = inferPlaylistType(pl);
+    const seen = new Set(), items = [];
+    for(const it of Array.isArray(pl.items) ? pl.items : []){
+      if(!it || !PL_TYPES[it.kind] || it.id===undefined || it.id===null) continue;
+      const item = {kind:it.kind, id:String(it.id), label:String(it.label||it.id),
+        addedAt:Number(it.addedAt)||Date.now(), lastState:it.lastState||null};
+      if(item.kind !== type){ moved.push(item); continue; }
+      const key = item.kind+":"+item.id;
+      if(seen.has(key)) continue;
+      seen.add(key); items.push(item);
+    }
+    out.push({id:String(pl.id||("pl"+Math.random().toString(36).slice(2,9))),
+      name:String(pl.name||PL_TYPES[type].defName).trim()||PL_TYPES[type].defName, type, items});
+  }
+  const homeFor = kind=>{
+    let home = out.find(pl=>pl.type===kind);
+    if(!home){ home = {id:"pl-def-"+kind, name:PL_TYPES[kind].defName, type:kind, items:[]}; out.push(home); }
+    return home;
+  };
+  let movedCount = 0;
+  for(const item of moved){
+    const home = homeFor(item.kind);
+    if(!home.items.some(it=>it.kind===item.kind && it.id===item.id)){ home.items.push(item); movedCount++; }
+  }
+  if(ensureDefaults) for(const kind of Object.keys(PL_TYPES)) homeFor(kind);
+  /* Ordine stabile: aerei, navi, satelliti; dentro, ordine creazione. */
+  const order = {flight:0, ship:1, sat:2};
+  out.sort((a,b)=>order[a.type]-order[b.type]);
+  return {playlists:out, movedCount};
+}
+let playlists = [], plMigratedMoved = 0;
+try{
+  const raw = JSON.parse(localStorage.getItem(PLAYLISTS_KEY)||"null");
+  const firstTyped = localStorage.getItem("waradar-playlists-typed-v1") !== "1";
+  const mig = migratePlaylists(raw, firstTyped || !raw);
+  playlists = mig.playlists; plMigratedMoved = mig.movedCount;
+  localStorage.setItem("waradar-playlists-typed-v1","1");
+}catch(e){
+  playlists = migratePlaylists(null, true).playlists;
+}
 let notifyEnabled = false;
 try{ notifyEnabled = localStorage.getItem("waradar-notify")==="1"; }catch(e){}
 function savePlaylists(){ try{ localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(playlists)); }catch(e){} }
+function plCountText(n){ return n===1 ? "1 mezzo" : n+" mezzi"; }
+function validatePlaylistName(name, type, excludeId=null){
+  const clean = String(name||"").trim();
+  if(!clean) return {ok:false, msg:"Scrivi un nome per la playlist."};
+  if(clean.length > 40) return {ok:false, msg:"Nome troppo lungo (max 40 caratteri)."};
+  const dup = playlists.some(pl=>pl.type===type && pl.id!==excludeId &&
+    pl.name.trim().toLowerCase()===clean.toLowerCase());
+  if(dup) return {ok:false, msg:`Esiste già una playlist ${PL_TYPES[type].label} con questo nome.`};
+  return {ok:true, name:clean};
+}
+function createPlaylist(name, type){
+  const v = validatePlaylistName(name, type);
+  if(!v.ok) return v;
+  const pl = {id:"pl"+Date.now()+Math.random().toString(36).slice(2,6), name:v.name, type, items:[]};
+  playlists.push(pl);
+  const order = {flight:0, ship:1, sat:2};
+  playlists.sort((a,b)=>order[a.type]-order[b.type]);
+  savePlaylists();
+  return {ok:true, playlist:pl};
+}
+/* Modale custom scura (sostituisce prompt/confirm bianchi iOS). */
+let plModalResolve = null;
+function plModal({title, message="", input=null, confirmText="Conferma", danger=false}){
+  return new Promise(resolve=>{
+    plModalResolve = resolve;
+    $("#plModalTitle").textContent = title;
+    $("#plModalMsg").textContent = message;
+    $("#plModalMsg").hidden = !message;
+    const inp = $("#plModalInput"), err = $("#plModalErr");
+    err.textContent = "";
+    if(input!==null){ inp.hidden = false; inp.value = input; }
+    else inp.hidden = true;
+    const ok = $("#plModalOk");
+    ok.textContent = confirmText;
+    ok.classList.toggle("danger", danger);
+    $("#plModal").classList.remove("closed");
+    setTimeout(()=>{ (input!==null ? inp : ok).focus(); if(input!==null) inp.select(); }, 60);
+  });
+}
+function closePlModal(value){
+  $("#plModal").classList.add("closed");
+  const r = plModalResolve; plModalResolve = null;
+  if(r) r(value);
+}
+function initPlModal(){
+  $("#plModalCancel").onclick = ()=>closePlModal(null);
+  $("#plModalOk").onclick = ()=>{
+    const inp = $("#plModalInput");
+    closePlModal(inp.hidden ? true : inp.value);
+  };
+  $("#plModalInput").addEventListener("keydown", e=>{
+    if(e.key==="Enter"){ e.preventDefault(); $("#plModalOk").click(); }
+    if(e.key==="Escape") closePlModal(null);
+  });
+  $("#plModal").addEventListener("pointerdown", e=>{
+    if(e.target.id==="plModal") closePlModal(null);
+  });
+  document.addEventListener("keydown", e=>{
+    if(e.key==="Escape" && !$("#plModal").classList.contains("closed")) closePlModal(null);
+  });
+}
 function itemState(kind, id){
   if(kind==="flight"){
     const a = flights.get(String(id).toLowerCase());
@@ -2805,7 +2928,7 @@ function itemState(kind, id){
   return {known:true, state:"orbit", text:`In orbita · ${Math.round(sat.altKm||0)} km · ${Math.round(sat.velKmh||0).toLocaleString("it-IT")} km/h`, seenAt:sat.seenAt, item:sat};
 }
 function detailActionsHtml(kind, id, label){
-  const saved = playlists.some(pl=>pl.items.some(it=>it.kind===kind && String(it.id)===String(id)));
+  const saved = playlists.some(pl=>pl.type===kind && pl.items.some(it=>it.kind===kind && String(it.id)===String(id)));
   return `<div class="detail-actions">
     <button type="button" data-addto class="${saved?"saved":""}">${icon("star","ic-sm")}${saved?"In playlist":"Playlist"}</button>
     <button type="button" data-share>${icon("share","ic-sm")}Condividi</button></div>`;
@@ -2816,12 +2939,13 @@ function bindDetailActions(kind, id, label){
   if(sh) sh.onclick = ()=>openShare({kind, id}, label);
 }
 function openAddTo(kind, id, label){
-  $("#addToWhat").textContent = label;
+  $("#addToWhat").textContent = `${label} · playlist ${PL_TYPES[kind].label}`;
   const list = $("#addToList"); list.innerHTML = "";
-  for(const pl of playlists){
+  /* Solo playlist del tipo giusto: un aereo non può finire nelle navi. */
+  for(const pl of playlists.filter(p=>p.type===kind)){
     const has = pl.items.some(it=>it.kind===kind && String(it.id)===String(id));
     const b = document.createElement("button"); b.type = "button"; b.className = "addto-row";
-    b.innerHTML = `${icon("list","ic-sm")}<span>${esc(pl.name)}</span>${has?icon("check","ic-sm"):""}`;
+    b.innerHTML = `${icon(PL_TYPES[kind].icon,"ic-sm")}<span class="addto-name">${esc(pl.name)}</span><span class="addto-count">${plCountText(pl.items.length)}</span>${has?icon("check","ic-sm"):""}`;
     b.onclick = ()=>{
       if(has) pl.items = pl.items.filter(it=>!(it.kind===kind && String(it.id)===String(id)));
       else pl.items.push({kind, id:String(id), label, addedAt:Date.now(), lastState:null});
@@ -2830,53 +2954,81 @@ function openAddTo(kind, id, label){
     };
     list.appendChild(b);
   }
-  $("#addToCreateBtn").onclick = ()=>{
-    const name = $("#addToNewName").value.trim(); if(!name) return;
-    playlists.push({id:"pl"+Date.now(), name, items:[{kind, id:String(id), label, addedAt:Date.now(), lastState:null}]});
-    $("#addToNewName").value = ""; savePlaylists(); openAddTo(kind, id, label); renderPlaylists();
+  const err = $("#addToErr"); err.textContent = "";
+  const input = $("#addToNewName");
+  input.placeholder = `Nuova playlist ${PL_TYPES[kind].label}…`;
+  const create = ()=>{
+    const res = createPlaylist(input.value, kind);
+    if(!res.ok){ err.textContent = res.msg; input.focus(); return; }
+    res.playlist.items.push({kind, id:String(id), label, addedAt:Date.now(), lastState:null});
+    input.value = ""; savePlaylists(); openAddTo(kind, id, label); renderPlaylists();
+    setStatus(`Creata “${res.playlist.name}” e salvato ${label}`);
   };
+  $("#addToCreateBtn").onclick = create;
+  input.onkeydown = e=>{ if(e.key==="Enter"){ e.preventDefault(); create(); } };
   $("#addToPanel").classList.remove("closed");
 }
 function renderPlaylists(){
   const wrap = $("#plList"); if(!wrap) return;
   wrap.innerHTML = "";
-  for(const pl of playlists){
-    const card = document.createElement("div"); card.className = "pl-card";
-    const head = document.createElement("div"); head.className = "pl-head";
-    head.innerHTML = `<strong>${esc(pl.name)}</strong><span class="pl-state">${pl.items.length} mezzi</span>`;
-    const ren = document.createElement("button"); ren.className = "icon-btn"; ren.title = "Rinomina playlist";
-    ren.innerHTML = icon("pencil","ic-sm");
-    ren.onclick = ()=>{ const n = prompt("Nome playlist", pl.name); if(n?.trim()){ pl.name = n.trim(); savePlaylists(); renderPlaylists(); } };
-    const del = document.createElement("button"); del.className = "icon-btn"; del.title = "Elimina playlist";
-    del.innerHTML = icon("trash","ic-sm");
-    del.onclick = ()=>{ if(confirm(`Eliminare la playlist “${pl.name}”?`)){ playlists = playlists.filter(x=>x!==pl); savePlaylists(); renderPlaylists(); } };
-    head.append(ren, del); card.appendChild(head);
-    if(!pl.items.length){
-      const e = document.createElement("p"); e.className = "pl-empty";
-      e.textContent = "Vuota: tocca un mezzo sulla mappa e premi Playlist.";
-      card.appendChild(e);
-    }
-    for(const it of pl.items){
-      const st = itemState(it.kind, it.id);
-      const row = document.createElement("div"); row.className = "pl-item";
-      row.innerHTML = `${icon(it.kind==="flight"?"plane":it.kind==="ship"?"ship":"satellite","ic-sm")}
-        <div class="pl-main"><div class="pl-label">${esc(it.label)}</div>
-        <div class="pl-state">${esc(st.text)}${st.seenAt?" · agg. "+new Date(st.seenAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}):""}</div></div>`;
-      const rm = document.createElement("button"); rm.className = "icon-btn"; rm.title = "Rimuovi dalla playlist";
-      rm.innerHTML = icon("x","ic-sm");
-      rm.onclick = ev=>{ ev.stopPropagation(); pl.items = pl.items.filter(x=>x!==it); savePlaylists(); renderPlaylists(); };
-      row.appendChild(rm);
-      row.onclick = ()=>{
-        const targetMode = it.kind==="flight" ? "voli" : it.kind==="ship" ? "navi" : "satelliti";
-        $("#playlistsPanel").classList.add("closed");
-        if(mode !== targetMode) setMode(targetMode);
-        if(st.item){ map.setView([st.item.lat, st.item.lon], Math.max(map.getZoom(), it.kind==="sat"?3:7));
-          it.kind==="flight" ? showFlight(st.item) : it.kind==="ship" ? showShip(st.item) : showSat(st.item);
-        } else { pendingSelection = {kind:it.kind, id:it.id}; pendingTries = 0; setStatus("Cerco il mezzo appena i dati arrivano…"); }
+  for(const kind of Object.keys(PL_TYPES)){
+    const group = playlists.filter(pl=>pl.type===kind);
+    if(!group.length) continue;
+    const h = document.createElement("h3"); h.className = "pl-group-title";
+    h.innerHTML = `${icon(PL_TYPES[kind].icon,"ic-sm")}<span>${PL_TYPES[kind].label}</span>`;
+    wrap.appendChild(h);
+    for(const pl of group){
+      const card = document.createElement("div"); card.className = "pl-card";
+      const head = document.createElement("div"); head.className = "pl-head";
+      head.innerHTML = `<strong>${esc(pl.name)}</strong><span class="pl-type-chip">${PL_TYPES[pl.type].label}</span><span class="pl-state">${plCountText(pl.items.length)}</span>`;
+      const ren = document.createElement("button"); ren.className = "icon-btn"; ren.title = "Rinomina playlist";
+      ren.innerHTML = icon("pencil","ic-sm");
+      ren.onclick = async ()=>{
+        let value = pl.name;
+        while(true){
+          const n = await plModal({title:"Rinomina playlist", message:`Playlist ${PL_TYPES[pl.type].label}`, input:value, confirmText:"Salva"});
+          if(n===null) return;
+          const v = validatePlaylistName(n, pl.type, pl.id);
+          if(v.ok){ pl.name = v.name; savePlaylists(); renderPlaylists(); return; }
+          value = n; setStatus(v.msg);
+        }
       };
-      card.appendChild(row);
+      const del = document.createElement("button"); del.className = "icon-btn"; del.title = "Elimina playlist";
+      del.innerHTML = icon("trash","ic-sm");
+      del.onclick = async ()=>{
+        const yes = await plModal({title:"Eliminare la playlist?",
+          message:`“${pl.name}” (${plCountText(pl.items.length)}) verrà eliminata da questo dispositivo.`,
+          confirmText:"Elimina", danger:true});
+        if(yes){ playlists = playlists.filter(x=>x!==pl); savePlaylists(); renderPlaylists(); }
+      };
+      head.append(ren, del); card.appendChild(head);
+      if(!pl.items.length){
+        const e = document.createElement("p"); e.className = "pl-empty";
+        e.textContent = `Vuota: tocca un ${PL_TYPES[pl.type].singular} sulla mappa e premi Playlist.`;
+        card.appendChild(e);
+      }
+      for(const it of pl.items){
+        const st = itemState(it.kind, it.id);
+        const row = document.createElement("div"); row.className = "pl-item";
+        row.innerHTML = `${icon(PL_TYPES[it.kind].icon,"ic-sm")}
+          <div class="pl-main"><div class="pl-label">${esc(it.label)}</div>
+          <div class="pl-state">${esc(st.text)}${st.seenAt?" · agg. "+new Date(st.seenAt).toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"}):""}</div></div>`;
+        const rm = document.createElement("button"); rm.className = "icon-btn"; rm.title = "Rimuovi dalla playlist";
+        rm.innerHTML = icon("x","ic-sm");
+        rm.onclick = ev=>{ ev.stopPropagation(); pl.items = pl.items.filter(x=>x!==it); savePlaylists(); renderPlaylists(); };
+        row.appendChild(rm);
+        row.onclick = ()=>{
+          const targetMode = it.kind==="flight" ? "voli" : it.kind==="ship" ? "navi" : "satelliti";
+          $("#playlistsPanel").classList.add("closed");
+          if(mode !== targetMode) setMode(targetMode);
+          if(st.item){ map.setView([st.item.lat, st.item.lon], Math.max(map.getZoom(), it.kind==="sat"?3:7));
+            it.kind==="flight" ? showFlight(st.item) : it.kind==="ship" ? showShip(st.item) : showSat(st.item);
+          } else { pendingSelection = {kind:it.kind, id:it.id}; pendingTries = 0; setStatus("Cerco il mezzo appena i dati arrivano…"); }
+        };
+        card.appendChild(row);
+      }
+      wrap.appendChild(card);
     }
-    wrap.appendChild(card);
   }
 }
 /* Transizioni di stato dei preferiti: a terra->volo (decollato),
@@ -2893,7 +3045,7 @@ function checkFavorites(){
   for(const pl of playlists) for(const it of pl.items){
     const st = itemState(it.kind, it.id);
     if(!st.known || !st.state) continue;
-    if(it.lastState && it.lastState !== st.state){
+    if(it.lastState && it.lastState !== st.state && it.kind!=="sat"){
       const msg = it.kind==="flight"
         ? (st.state==="air" ? "È decollato" : "È atterrato")
         : (st.state==="moving" ? "È salpata / ripartita" : "Si è fermata / è arrivata");
@@ -2904,7 +3056,9 @@ function checkFavorites(){
   if(changed) savePlaylists();
   if(!$("#playlistsPanel").classList.contains("closed")) renderPlaylists();
 }
+let plCreateType = "flight";
 function initPlaylists(){
+  initPlModal();
   $("#plNotify").checked = notifyEnabled;
   $("#plNotify").onchange = async e=>{
     notifyEnabled = e.target.checked;
@@ -2914,14 +3068,29 @@ function initPlaylists(){
     if(notifyEnabled && (!("Notification" in window) || Notification.permission!=="granted"))
       setStatus("Avvisi in pagina attivi; notifiche browser non autorizzate");
   };
-  $("#playlistsBtn").onclick = ()=>{ renderPlaylists(); $("#playlistsPanel").classList.remove("closed"); };
+  $("#playlistsBtn").onclick = ()=>{
+    renderPlaylists(); $("#playlistsPanel").classList.remove("closed");
+    if(plMigratedMoved) setStatus(`Playlist riordinate per tipo: ${plMigratedMoved} ${plMigratedMoved===1?"mezzo spostato":"mezzi spostati"} nella playlist giusta`);
+  };
   $("#playlistsClose").onclick = ()=>$("#playlistsPanel").classList.add("closed");
   $("#addToClose").onclick = ()=>$("#addToPanel").classList.add("closed");
-  $("#plCreateBtn").onclick = ()=>{
-    const name = $("#plNewName").value.trim(); if(!name) return;
-    playlists.push({id:"pl"+Date.now(), name, items:[]});
-    $("#plNewName").value = ""; savePlaylists(); renderPlaylists();
+  /* Creazione con scelta tipo chiara: Aerei / Navi / Satelliti. */
+  const typeBtns = [...document.querySelectorAll("[data-pl-type]")];
+  const syncType = ()=>typeBtns.forEach(b=>{
+    const on = b.dataset.plType===plCreateType;
+    b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on));
+  });
+  typeBtns.forEach(b=>b.onclick = ()=>{ plCreateType = b.dataset.plType; syncType(); $("#plNewName").focus(); });
+  syncType();
+  const create = ()=>{
+    const input = $("#plNewName"), err = $("#plCreateErr");
+    const res = createPlaylist(input.value, plCreateType);
+    if(!res.ok){ err.textContent = res.msg; input.focus(); return; }
+    err.textContent = ""; input.value = ""; renderPlaylists();
+    setStatus(`Creata playlist ${PL_TYPES[plCreateType].label} “${res.playlist.name}”`);
   };
+  $("#plCreateBtn").onclick = create;
+  $("#plNewName").addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); create(); } });
   document.addEventListener("pointerdown", e=>{
     for(const [panelId, btnSel] of [["#playlistsPanel","#playlistsBtn"],["#addToPanel","[data-addto]"]]){
       const p = $(panelId);

@@ -317,3 +317,45 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .diag-src span:first-child{color:var(--text);font-weight:650}
 .diag-src span:last-child{text-align:right}
 .diag-err{color:#ff8fa3;margin-top:5px}
+
+/* ---------- Build 20261230d: playlist tipizzate, modale scura,
+   scritte a sinistra, foto navi solo link esterno leggero ---------- */
+.playlists-panel,.addto-panel{text-align:left}
+.pl-group-title{display:flex;align-items:center;gap:8px;justify-content:flex-start;
+  margin:16px 2px 8px;font-size:12.5px;font-weight:800;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--muted);text-align:left}
+.pl-group-title:first-child{margin-top:4px}
+.pl-head{justify-content:flex-start;text-align:left}
+.pl-head strong{text-align:left}
+.pl-type-chip{flex:none;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--accent);border:1px solid var(--border);border-radius:999px;padding:2px 8px}
+.pl-item,.pl-main,.pl-label,.pl-state,.pl-empty{text-align:left}
+.addto-row{justify-content:flex-start;text-align:left}
+.addto-row .addto-name{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addto-row .addto-count{flex:none;font-size:12px;color:var(--muted);font-weight:650}
+.addto-row .ic{margin-left:0}
+.pl-type-switch{display:flex;gap:6px;margin-bottom:9px}
+.pl-type-switch button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  border:1px solid var(--border);background:var(--chip);color:var(--muted);
+  border-radius:999px;padding:9px 6px;font-weight:800;cursor:pointer}
+.pl-type-switch button.active{background:var(--accent);border-color:var(--accent);color:#17202c}
+.pl-err{color:#ff8fa3;font-size:12.5px;min-height:16px;margin:2px 2px 8px;text-align:left}
+.pl-modal{position:absolute;inset:0;z-index:1010;display:grid;place-items:center;
+  background:rgba(2,8,18,.62);padding:20px;transition:opacity .18s ease}
+.pl-modal.closed{opacity:0;pointer-events:none;visibility:hidden}
+.pl-modal-card{width:min(420px,100%);border-radius:24px;padding:20px;text-align:left;
+  background:var(--panel-solid)}
+.pl-modal-card h2{margin:0 0 6px;font-size:19px;text-align:left}
+.pl-modal-card p{margin:0 0 12px;color:var(--muted);font-size:14px;line-height:1.45;text-align:left}
+.pl-modal-card input{width:100%;height:48px;border-radius:14px;border:1px solid var(--border);
+  background:var(--chip);color:var(--text);padding:0 14px;font:inherit;outline:none}
+.pl-modal-card input:focus{border-color:var(--accent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
+.pl-modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:6px}
+.pl-modal-actions button{border:1px solid var(--border);background:var(--chip);color:var(--text);
+  border-radius:999px;padding:10px 18px;font-weight:800;cursor:pointer}
+.pl-modal-actions button.primary{background:var(--accent);border-color:var(--accent);color:#17202c}
+.pl-modal-actions button.primary.danger{background:#e5484d;border-color:#e5484d;color:#fff}
+.ship-photo-link{display:inline-flex;align-items:center;gap:7px;color:#38d6e8;
+  font-weight:750;text-decoration:none}
+.ship-photo-link:hover{text-decoration:underline}

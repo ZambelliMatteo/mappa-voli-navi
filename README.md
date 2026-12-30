@@ -282,3 +282,29 @@ Screenshot 2026-12-30 08:13-08:14: stato "in quest'area 57 aerei" ma contatore g
 Correzioni: contatore aggiornato prima delle sagome dalla stessa scansione (mai 0 se in area ci sono mezzi, anche durante gesto e anche se il disegno esplode); disegno forzato sincrono senza dipendere da `requestAnimationFrame`; canvas sempre riportato visibile fuori dallo zoom vero e ricreato se misura zero/contesto perso; sprite con cache contenuta (240) e fallback automatico a sagome vettoriali dirette (poi triangolo semplice) se la creazione sprite fallisce o se un frame disegna zero sagome con mezzi in area; cap minimo garantito 300; eccezioni draw registrate in diagnostica con recupero. Diagnostica in Filtri estesa: dimensioni canvas, sagome ultimo frame, cap corrente, sprite attivi/disattivati, fallback e ultimo errore disegno.
 
 Foto aereo verificata: `loadFlightPhoto` è chiamata solo da `showFlight` all'apertura scheda, mai all'avvio né per ogni mezzo; ora usa solo la miniatura piccola (`thumbnail`, mai `thumbnail_large`) con `loading=lazy` e `decoding=async`.
+
+## Build 20261230d — playlist tipizzate, modale scura, foto navi
+
+- **Playlist tipizzate**: ogni playlist è Aerei, Navi o Satelliti e un
+  mezzo può stare solo in playlist del suo tipo (prima un aereo poteva
+  finire in "Navi da seguire"). Predefinite: Aerei preferiti, Navi da
+  seguire, Satelliti preferiti. Migrazione automatica dei dati
+  esistenti: tipo dedotto da nome/contenuto, mezzi di tipo sbagliato
+  spostati nella playlist giusta, duplicati rimossi. Creazione con
+  scelta tipo chiara, validazione nome vuoto/duplicato nello stesso
+  tipo, invio per confermare, conteggio corretto ("1 mezzo").
+- **Modale custom scura** in stile sito per rinomina/eliminazione
+  playlist: niente più prompt/confirm nativi bianchi di iOS.
+- **Scritte playlist allineate a sinistra** (righe, titoli, conteggi).
+- **Foto navi — limite onesto**: nessuna fonte gratuita leggera e
+  affidabile con CORS verificata dal vivo il 2026-12-30.
+  VesselFinder ha le foto (`static.vesselfinder.net/ship-photo/...`
+  risponde 200 JPEG con CORS `*`), ma per sapere quale foto serve la
+  sua API `api/pub/click/{mmsi}`, che non invia header CORS e via
+  proxy CORS pubblici risponde 403. MarineTraffic foto: timeout.
+  Wikimedia Commons: ricerca in errore "too busy" e copertura sparsa
+  per IMO; Openverse: throttling e risultati vuoti. Shipspotting:
+  403. Quindi niente foto incorporate inventate o pesanti: nella
+  scheda nave c'è un link leggero "Foto della nave su VesselFinder"
+  che apre la pagina della nave. Le foto aereo restano come prima
+  (solo miniatura lazy all'apertura scheda).
