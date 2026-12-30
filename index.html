@@ -24,7 +24,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261229z">
+  <link rel="stylesheet" href="style.css?v=20261230a">
 </head>
 <body>
   <main id="app">
@@ -66,11 +66,12 @@
     <div id="map" aria-label="WARadar: mappa mondiale di voli, navi e satelliti"></div>
 
     <header class="topbar glass">
+      <div class="topbar-main">
       <div class="brand">
         <img id="accountAvatar" class="account-avatar" alt="" hidden><span id="accountInitial" class="account-avatar account-initial" aria-hidden="true">W</span><span class="live-dot" aria-hidden="true"></span>
         <div>
           <strong><span class="app-name">WARadar</span> <span class="plane-count"><svg class="ic ic-count" aria-hidden="true"><use href="#i-plane"></use></svg><span id="planeCountNum">0</span></span> <span class="ship-count"><svg class="ic ic-count" aria-hidden="true"><use href="#i-ship"></use></svg><span id="shipCountNum">0</span></span> <span class="sat-count"><svg class="ic ic-count" aria-hidden="true"><use href="#i-satellite"></use></svg><span id="satCountNum">0</span></span></strong>
-          <small class="brand-sub"><span id="accountName" class="account-name" hidden></span><span id="status">Caricamento dati reali…</span></small>
+          <small class="brand-sub"><span id="accountName" class="account-name" hidden></span></small>
         </div>
       </div>
       <div class="top-actions">
@@ -80,6 +81,8 @@
         <button id="settingsBtn" class="icon-btn" type="button" title="Impostazioni" aria-label="Impostazioni" aria-expanded="false"><svg class="ic " aria-hidden="true"><use href="#i-gear"></use></svg></button>
         <button id="filtersBtn" class="filters-btn" type="button" aria-expanded="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-sliders"></use></svg>Filtri <span id="hiddenCount"></span></button>
       </div>
+      </div>
+      <div class="status-row" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status">Caricamento dati reali…</span></div>
     </header>
 
     <nav class="mode-switch glass" aria-label="Modalità">
@@ -128,7 +131,16 @@
         non in pieno oceano: lì serve AIS satellitare a pagamento. Satelliti: gruppi principali
         CelesTrak, non l'intero catalogo (niente Starlink completo). Meteo a zone interpolate Open-Meteo (non radar).
       </p>
-      <p class="build">WARadar · Build 20261229z · completezza multi-fonte · sagome per tipo · meteo a zone</p>
+      <div class="diag-box">
+        <div class="diag-head"><strong>Diagnostica caricamento</strong>
+          <span class="diag-actions">
+            <button id="diagRetry" type="button">Riprova ora</button>
+            <button id="diagResetFilters" type="button">Azzera filtri</button>
+          </span>
+        </div>
+        <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
+      </div>
+      <p class="build">WARadar · Build 20261230a · caricamento robusto con diagnostica · sagome per tipo · meteo a zone</p>
     </section>
 
     <section id="settingsPanel" class="panel settings-panel glass closed" aria-label="Impostazioni" role="dialog" aria-modal="false">
@@ -252,6 +264,6 @@
     <div id="weatherLegend" class="weather-legend glass" hidden></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261229z"></script>
+  <script defer src="app.js?v=20261230a"></script>
 </body>
 </html>

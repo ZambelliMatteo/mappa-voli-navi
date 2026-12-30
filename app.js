@@ -1,11 +1,23 @@
 "use strict";
-const BUILD = "20261229z";
+const BUILD = "20261230a";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
 /* Icone SVG lineari dallo sprite in index.html: niente emoji nell'UI. */
 const icon = (name, cls="") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+/* Diagnostica caricamento (build 20261230a): esiti per fonte, errori JS,
+   mezzi in memoria/in area. Visibile in Filtri: dal prossimo screenshot
+   si capisce subito se il problema è rete, filtri o codice. */
+const diag = {startedAt:Date.now(), lastRefreshAt:0, lastOkAt:0, refreshes:0,
+  recoveries:0, sources:new Map(), errors:[]};
+function diagError(msg){
+  diag.errors.push(new Date().toLocaleTimeString("it-IT")+" "+String(msg).slice(0,160));
+  if(diag.errors.length>4) diag.errors.shift();
+  renderDiagnostics();
+}
+window.addEventListener("error", e=>diagError(e.message||"errore JS"));
+window.addEventListener("unhandledrejection", e=>diagError(e.reason?.message||e.reason||"promise rifiutata"));
 
 /* ---------- Mappa leggera: canvas, niente animazioni pesanti ---------- */
 const canvasRenderer = L.canvas({padding:0.4});
@@ -104,7 +116,9 @@ let flights = new Map(), ships = new Map(), satellites = new Map();
 try{
   const saved = JSON.parse(localStorage.getItem("mappa-voli-cache")||"null");
   if(saved && Date.now()-saved.t < 30*60*1000)
-    for(const a of saved.items) if(a.hex && a.seenAt > Date.now()-30*60*1000){ a._h = stableHash(a.hex); flights.set(a.hex.toLowerCase(), a); }
+    for(const a of saved.items) if(a.hex && a.seenAt > Date.now()-30*60*1000){
+      if(!flightCats[a.category]) a.category = "altri";
+      a._h = stableHash(a.hex); flights.set(a.hex.toLowerCase(), a); }
 }catch(e){}
 let persistTimer = null;
 function persistFlights(){
@@ -151,6 +165,19 @@ let settings = {...DEFAULT_SETTINGS};
 try{ const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)||"null");
   if(saved && typeof saved==="object") settings = {...DEFAULT_SETTINGS, ...saved};
 }catch(e){}
+/* Sanifica: impostazioni salvate da versioni vecchie o corrotte (nome non
+   stringa, defaultWeather non array, shapeScale NaN) facevano esplodere
+   applySettings/initSettings PRIMA del primo refresh: mappa senza mezzi. */
+settings.name = typeof settings.name==="string" ? settings.name : "";
+settings.avatar = typeof settings.avatar==="string" ? settings.avatar : "";
+if(!/^#[0-9a-f]{6}$/i.test(settings.accent||"")) settings.accent = DEFAULT_SETTINGS.accent;
+if(!["dark","midnight","forest","light"].includes(settings.theme)) settings.theme = "dark";
+if(!FONT_STACKS[settings.font]) settings.font = "system";
+settings.shapeScale = clamp(Number(settings.shapeScale)||1, 0.7, 1.5);
+settings.animations = settings.animations !== false;
+if(!["kmh","kn"].includes(settings.units)) settings.units = "kmh";
+if(!Array.isArray(settings.defaultWeather)) settings.defaultWeather = [];
+settings.defaultWeather = settings.defaultWeather.filter(k=>["wind","rain","temp"].includes(k));
 if(["voli","navi","satelliti"].includes(settings.defaultMode)) mode = settings.defaultMode;
 function saveSettings(){
   try{ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); return true; }
@@ -509,12 +536,25 @@ async function loadFlights(signal){
        (anche vecchio/vuoto) saltava del tutto le richieste fresche. */
     if(hit){ loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); }
     const proxyRoutes = routes.filter(r=>!r.quota);
-    const primary = [proxyRoutes[0], proxyRoutes[3]]; /* lol/link + fi/site */
-    const fallback = [proxyRoutes[1], proxyRoutes[2]];
+    /* Ordine adattivo per salute fonte: chi è in cooldown 429 o ha
+       appena fallito va in fondo. Prima le primarie erano fisse
+       (lol/link + fi/site) e il cooldown veniva ignorato sul centro
+       prioritario: con adsb.lol in 429 (frequente al mattino) si
+       sprecava sempre una delle due corsie. Ora primarie = miglior
+       proxy di ciascun provider (lol + fi), fallback = gli altri. */
+    const health = r => {
+      const d = diag.sources.get(r.label), cd = sourceCooldown.get(r.label)?.until||0;
+      return (cd > Date.now() ? 1e15 + cd : 0) + (d?.lastOkAt ? 0 : 1e12) - (d?.lastOkAt||0);
+    };
+    const byProvider = p => proxyRoutes.filter(r=>r.label.startsWith(p)).sort((a,b)=>health(a)-health(b));
+    const lol = byProvider("adsb.lol"), fi = byProvider("adsb.fi");
+    const primary = [lol[0], fi[0]].filter(Boolean);
+    const fallback = [lol[1], fi[1]].filter(Boolean);
     let got = 0;
     const tryRoute = async route => {
+      const t0 = Date.now();
       const data = await fetchJson(route.url(lat,lon), 5000, signal, 180000);
-      sourceOk(route.label); got++; ok++;
+      sourceOk(route.label, {ms:Date.now()-t0, count:(data.ac||data.aircraft||[]).length}); got++; ok++;
       loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1));
       merge(data, route.label); /* render appena QUESTA fonte risponde */
     };
@@ -665,6 +705,10 @@ function addShip(found,s){
 const sourceCooldown = new Map();
 function sourceReady(name){ return Date.now() >= (sourceCooldown.get(name)?.until || 0); }
 function sourceFailed(name, err){
+  const d = diag.sources.get(name) || {ok:0, err:0};
+  d.err++; d.lastErrAt = Date.now();
+  d.lastErr = err?.status ? "HTTP "+err.status : (err?.name==="AbortError" ? "timeout" : String(err?.message||err).slice(0,60));
+  diag.sources.set(name, d); renderDiagnostics();
   if(err && err.status === 429){
     /* Primo 429: 45 s (prima 120 s al primo colpo: una mattina di
        rate-limit lasciava le fonti mute troppo a lungo). Raddoppia
@@ -674,7 +718,12 @@ function sourceFailed(name, err){
     sourceCooldown.set(name, {until: Date.now()+wait, wait});
   }
 }
-function sourceOk(name){ sourceCooldown.delete(name); }
+function sourceOk(name, info={}){
+  sourceCooldown.delete(name);
+  const d = diag.sources.get(name) || {ok:0, err:0};
+  d.ok++; d.lastOkAt = Date.now(); d.ms = info.ms; d.count = info.count;
+  diag.sources.set(name, d); diag.lastOkAt = Date.now(); renderDiagnostics();
+}
 async function loadShips(signal){
   const found=new Map(); let ok=0,errors=0;
   const z=map.getZoom(), b=viewBounds(0.08), c=map.getCenter();
@@ -967,12 +1016,19 @@ function vehicleSprite(kind, cat, type, s, headingDeg){
    filtri, cambio modalità) sono immediati; l'ultimo stato arriva sempre
    col timer. */
 function renderMarkers(force=false){
-  if(renderQueued){ if(force){ clearTimeout(renderTimer); renderTimer=null;
-    requestAnimationFrame(()=>{ renderQueued=false; drawVehicles(); }); } return; }
+  if(renderQueued && !force) return;
   renderQueued = true;
   const wait = force ? 0 : Math.max(0, 280 - (performance.now() - lastDrawAt));
-  const go = ()=>{ renderTimer=null; requestAnimationFrame(()=>{ renderQueued=false; drawVehicles(); }); };
-  if(wait > 0) renderTimer = setTimeout(go, wait); else go();
+  const go = ()=>{
+    renderTimer=null;
+    let done = false;
+    const draw = ()=>{ if(done) return; done = true; renderQueued=false; drawVehicles(); };
+    requestAnimationFrame(draw);
+    /* Browser in-app iOS: rAF può restare sospeso e il disegno non
+       partire mai (mezzi caricati ma invisibili). Fallback a tempo. */
+    setTimeout(draw, 450);
+  };
+  if(wait > 0){ clearTimeout(renderTimer); renderTimer = setTimeout(go, wait); } else go();
 }
 function drawVehicles(){
   const drawStart = performance.now();
@@ -994,6 +1050,9 @@ function drawVehicles(){
   const active = mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats;
   if(mode!=="satelliti") for(const it of source) recordTrail(mode==="voli"?"flight":"ship", mode==="voli"?String(it.hex).toLowerCase():String(it.mmsi), it.lat, it.lon);
   for(const it of source){
+    if(mode==="voli" && !flightCats[it.category]) it.category = "altri";
+    if(mode==="navi" && !shipCats[it.category]) it.category = "altre";
+    if(mode==="satelliti" && !satCats[it.category]) continue;
     if(!inView(it.lat,it.lon,drawB)) continue;
     if(inView(it.lat,it.lon,exactB)){
       catCounts[it.category] = (catCounts[it.category]||0)+1;
@@ -1050,7 +1109,7 @@ map.on("click", e=>{
   }
   if(best) best.kind==="flight" ? showFlight(best.item) : best.kind==="sat" ? showSat(best.item) : showShip(best.item);
 });
-let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = false;
+let lastCountsKey = "", lastCountAt = 0, countTimer = null, forceNextCount = false, lastExactCount = -1;
 /* Contatore stabile: congelato durante il gesto e limitato a un
    aggiornamento ogni 2 s mentre i centri del refresh arrivano a
    raffica (prima saltava a ogni merge: 298->2060->1495->28...).
@@ -1060,17 +1119,20 @@ function maybeUpdateCounts(exactCount, catCounts){
     /* Sicurezza: se il gesto non chiude pulito, il contatore si
        aggiorna comunque poco dopo invece di restare congelato a 0. */
     clearTimeout(countTimer);
-    countTimer = setTimeout(()=>{ forceNextCount = true; renderMarkers(true); }, 900);
+    countTimer = setTimeout(()=>{ gesturing = false; forceNextCount = true; renderMarkers(true); }, 900);
     return;
   }
   const now = Date.now();
+  /* Transizione 0 -> mezzi (o viceversa) sempre immediata: il throttle
+     anti-salto non deve lasciare il contatore a 0 con aerei a schermo. */
+  if((exactCount===0) !== (lastExactCount===0)) forceNextCount = true;
   if(!forceNextCount && now-lastCountAt < 2000){
     clearTimeout(countTimer);
     countTimer = setTimeout(()=>renderMarkers(), 2000-(now-lastCountAt));
     return;
   }
-  forceNextCount = false; lastCountAt = now;
-  updateCounts(exactCount, catCounts);
+  forceNextCount = false; lastCountAt = now; lastExactCount = exactCount;
+  updateCounts(exactCount, catCounts); renderDiagnostics();
 }
 function updateCounts(exactCount, catCounts){
   const key = mode+"|"+exactCount+"|"+Object.values(catCounts).join(",");
@@ -1316,7 +1378,16 @@ makeChips($("#satFilters"), satCats, activeSats, "sat");
 const panel=$("#panel"), filtersBtn=$("#filtersBtn");
 function setPanel(open){ panel.classList.toggle("closed",!open); filtersBtn.setAttribute("aria-expanded",String(open)); }
 setPanel(window.innerWidth >= 760);
-filtersBtn.onclick=()=>setPanel(panel.classList.contains("closed"));
+filtersBtn.onclick=()=>{ setPanel(panel.classList.contains("closed")); renderDiagnostics(); };
+document.querySelector("#diagRetry").onclick=()=>{
+  fetchCache.clear(); sourceCooldown.clear(); emptyRetries = 0; lastRecoveryAt = 0;
+  setStatus("Riprovo il caricamento con cache e limiti fonti azzerati…");
+  refresh();
+};
+document.querySelector("#diagResetFilters").onclick=()=>{
+  if(!resetFilters("manuale")) setStatus("Nessun filtro nascosto: tutte le categorie sono visibili");
+  renderDiagnostics();
+};
 function updateHidden(){
   const hidden = mode==="voli" ? Object.keys(flightCats).length-activeFlights.size
     : mode==="navi" ? Object.keys(shipCats).length-activeShips.size
@@ -2049,12 +2120,78 @@ function showShip(s){
   renderShipRoute(s);
 }
 
+/* ---------- Diagnostica e auto-recupero (build 20261230a) ----------
+   Se dopo 8 s in area ci sono 0 mezzi (o mezzi presenti ma tutti
+   nascosti dai filtri), WARadar si aiuta da solo: azzera i filtri
+   nascosti con avviso, svuota cache/cooldown fonti e riprova con le
+   rotte riordinate per salute. Massimo un recupero ogni 30 s. */
+let lastRecoveryAt = 0, watchdogTimer = null;
+function activeSet(){ return mode==="voli" ? activeFlights : mode==="navi" ? activeShips : activeSats; }
+function catsSet(){ return mode==="voli" ? flightCats : mode==="navi" ? shipCats : satCats; }
+function resetFilters(reason){
+  const act = activeSet(), cats = catsSet();
+  const hidden = Object.keys(cats).length - act.size;
+  if(!hidden) return false;
+  for(const k of Object.keys(cats)) act.add(k);
+  document.querySelectorAll("#flightFilters button,#shipFilters button,#satFilters button")
+    .forEach(b=>b.classList.remove("off"));
+  updateHidden(); forceNextCount = true; renderMarkers(true);
+  setStatus(`Filtri azzerati (${hidden} categorie erano nascoste): mostro tutti i mezzi`);
+  return true;
+}
+function renderDiagnostics(){
+  try{ renderDiagnosticsInner(); }catch(e){ /* mai far esplodere la diagnostica */ }
+}
+function renderDiagnosticsInner(){
+  const el = document.querySelector("#diagBody");
+  if(!el || document.querySelector("#panel")?.classList.contains("closed")) return;
+  const mem = mode==="voli" ? flights.size : mode==="navi" ? ships.size : satellites.size;
+  const inAreaAll = countInArea(false), inAreaShown = countInArea(true);
+  const act = activeSet(), cats = catsSet();
+  const hiddenCats = Object.keys(cats).filter(k=>!act.has(k));
+  const c = map.getCenter();
+  const ago = t => t ? Math.max(0,Math.round((Date.now()-t)/1000))+" s fa" : "mai";
+  const srcLines = [...diag.sources.entries()].map(([name,d])=>{
+    const cd = sourceCooldown.get(name)?.until||0;
+    const state = cd>Date.now() ? `in pausa limite richieste (${Math.ceil((cd-Date.now())/1000)} s)`
+      : d.lastOkAt && (!d.lastErrAt || d.lastOkAt>=d.lastErrAt)
+        ? `ok ${ago(d.lastOkAt)}${d.ms!==undefined?` · ${d.ms} ms`:""}${d.count!==undefined?` · ${d.count} mezzi`:""}`
+        : `errore ${ago(d.lastErrAt)} · ${d.lastErr||""}`;
+    return `<div class="diag-src"><span>${esc(name)}</span><span>${esc(state)}</span></div>`;
+  }).join("");
+  el.innerHTML =
+    `<div>Build <strong>${BUILD}</strong> · modalità ${mode} · ${paused?"in pausa":"attivo"} · zoom ${map.getZoom()} · centro ${c.lat.toFixed(2)}, ${c.lng.toFixed(2)}</div>`+
+    `<div>Mezzi in memoria <strong>${mem}</strong> · in quest'area <strong>${inAreaAll}</strong> · mostrati coi filtri <strong>${inAreaShown}</strong></div>`+
+    `<div>Filtri nascosti: ${hiddenCats.length ? esc(hiddenCats.map(k=>cats[k].label).join(", ")) : "nessuno"} · ultimo refresh ${ago(diag.lastRefreshAt)} · ultima fonte ok ${ago(diag.lastOkAt)} · recuperi automatici ${diag.recoveries}</div>`+
+    (srcLines || `<div>Nessuna fonte ancora interrogata.</div>`)+
+    (diag.errors.length ? `<div class="diag-err">Errori JS: ${diag.errors.map(esc).join(" · ")}</div>` : "");
+}
+function armWatchdog(gen){
+  clearTimeout(watchdogTimer);
+  watchdogTimer = setTimeout(()=>{
+    if(gen !== refreshGen || paused || document.hidden || mode==="satelliti") return;
+    const all = countInArea(false), shown = countInArea(true);
+    if(shown > 0) return;
+    if(all > 0){ resetFilters("watchdog"); return; } /* mezzi ci sono, filtri li nascondono */
+    if(Date.now() - lastRecoveryAt < 30000) return;
+    lastRecoveryAt = Date.now(); diag.recoveries++;
+    fetchCache.clear(); sourceCooldown.clear(); emptyRetries = 0;
+    gesturing = false;
+    vehicleOverlay.canvas.style.opacity = "1";
+    weatherOverlay.canvas.style.opacity = "1";
+    setStatus("Nessun mezzo ricevuto: riprovo con altre rotte delle fonti…");
+    renderDiagnostics();
+    refresh();
+  }, 8000);
+}
+
 /* ---------- Refresh intelligente ---------- */
 function refreshInterval(){ const z=map.getZoom(); return z<=3?60000 : z<=6?35000 : 18000; }
 async function refresh(){
   if(paused || document.hidden) return;
   if(mode==="satelliti"){ await refreshSatellites(); checkFavorites(); tryOpenPending(); return; }
   const gen = ++refreshGen;
+  diag.refreshes++; diag.lastRefreshAt = Date.now(); armWatchdog(gen);
   if(refreshCtl) refreshCtl.abort(); /* annulla le fetch obsolete */
   refreshCtl = new AbortController();
   const signal = refreshCtl.signal;
@@ -2071,6 +2208,7 @@ async function refresh(){
        lo status diceva "in quest'area 40 aerei" (totale in memoria) mentre il
        contatore mostrava 0 dopo un pan in area nuova. */
     const inArea = countInArea();
+    if(countInArea(false) > 0 && inArea === 0) resetFilters("refresh");
     if(!countInArea(false)){
       /* Area vuota: stato ONESTO (build z). Se le fonti hanno dato
          errore/limite richieste lo diciamo, invece di uno 0 muto o un
@@ -2108,7 +2246,12 @@ function scheduleRefresh(delay=700){
    nascosti durante lo zoom e ridisegnati nitidi a fine gesto;
    contatore congelato per tutto il gesto, aggiornato una volta dopo. */
 let gestureEndTimer = null;
-map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer); });
+map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTimer);
+  /* Sicurezza: se moveend/zoomend non arriva (browser in-app), dopo
+     2,5 s sblocca contatore e canvas invece di restare congelati. */
+  gestureEndTimer = setTimeout(()=>{ gesturing = false;
+    vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = "1";
+    forceNextCount = true; renderMarkers(true); }, 2500); });
 map.on("zoomstart", ()=>{
   vehicleOverlay.canvas.style.opacity = "0";
   weatherOverlay.canvas.style.opacity = "0";

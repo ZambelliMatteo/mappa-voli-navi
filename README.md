@@ -31,7 +31,7 @@ Verifica dal vivo del 2026-12-29:
 
 Aprire `index.html` tramite un server statico locale. La geolocalizzazione richiede HTTPS o localhost.
 
-Build corrente: `20261229z` (visibile nel pannello filtri; asset con query `?v=20261229z` per evitare cache vecchie).
+Build corrente: `20261230a` (visibile nel pannello filtri; asset con query `?v=20261230a` per evitare cache vecchie).
 
 ## Ottimizzazioni prestazioni (build 20261229c, mantenute in 20261229d)
 
@@ -225,3 +225,42 @@ sotto rate-limit parziale.
   dice "Fonti voli/navi al limite di richieste · riprovo tra N s"
   invece di uno 0 muto. Contatore forzato a fine refresh e sblocco
   di sicurezza se un gesto non chiude pulito.
+
+## Build 20261230a — ancora 0 aerei alle 08:07 + riga stato completa
+
+Screenshot Matteo 08:07: Italia centrale, contatore 0, stato troncato
+"Aerei caricati · ..." (quindi qualche mezzo era stato ricevuto, ma
+contatore/disegno non lo mostravano), accento giallo salvato attivo.
+Verifica dal vivo stessa mattina: adsb.lol via entrambi i proxy
+**429**, adsb.fi via entrambi i proxy **200 in ~1,0 s con 135 aerei**
+su Roma raggio 250 nm, AvioADSB 200 con 25 aerei, Open Waters 200
+(516 navi box Italia), facha 200. Altri proxy gratuiti provati e
+scartati con evidenza: allorigins 500, codetabs 521, corsproxy.org
+200 senza CORS (HTML), cors.lol 401, cors.eu.org/test.cors.workers
+429. Nessun service worker nel sito. Filtri e pausa NON sono salvati
+in localStorage (sempre attivi/non in pausa all'avvio, e nello
+screenshot il pulsante Filtri non mostrava categorie nascoste): cause
+escluse per quel caso, ma ora gestite comunque.
+
+- **Riga stato completa sotto il logo**: la scritta di aggiornamento
+  ha una riga propria a tutta larghezza sotto logo/nome/contatore
+  nella barra superiore, testo sempre intero anche su due righe,
+  niente ellissi. Mode-switch, azioni rapide e pannelli scendono di
+  conseguenza.
+- **Watchdog auto-recupero**: se dopo 8 s ci sono 0 mezzi mostrati,
+  WARadar si aiuta da solo — se i mezzi ci sono ma i filtri li
+  nascondono, azzera i filtri con avviso; se non è arrivato nulla,
+  svuota cache e cooldown fonti e riprova (max un recupero/30 s).
+- **Rotte ordinate per salute fonte**: le primarie sono il miglior
+  proxy di ciascun provider (adsb.lol + adsb.fi); chi è in cooldown
+  429 va in fondo invece di sprecare una corsia a ogni refresh.
+- **Diagnostica in Filtri**: build, modalità, pausa, zoom/centro,
+  mezzi in memoria/in area/mostrati, filtri nascosti, ultimo refresh,
+  esito per fonte (ok ms/mezzi, errore, pausa limite richieste),
+  errori JS catturati, pulsanti "Riprova ora" e "Azzera filtri".
+- **Robustezza avvio/disegno**: impostazioni salvate sanificate
+  (valori corrotti non fermano più l'avvio prima del primo refresh),
+  categoria mezzi sconosciuta corretta invece di far esplodere il
+  disegno, fallback a tempo se requestAnimationFrame resta sospeso
+  nel browser in-app iOS, sblocco gesturing/canvas se moveend non
+  arriva, contatore immediato sulle transizioni 0 <-> mezzi.

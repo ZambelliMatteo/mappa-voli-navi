@@ -271,3 +271,49 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   .quick-actions{top:calc(74px + env(safe-area-inset-top));right:8px}
   .sat-count{font-size:13px}
 }
+
+/* ---------- Build 20261230a: riga stato completa sotto il logo ----------
+   La scritta di aggiornamento non sta più compressa accanto all'avatar
+   con ellissi ("Aerei caricati · ..."): riga propria a tutta larghezza
+   sotto logo/nome/contatore, testo sempre intero, anche su due righe. */
+.topbar{display:block;padding:9px 10px 8px 14px}
+.topbar-main{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand-sub{white-space:normal;overflow:visible;text-overflow:clip;max-width:none}
+.status-row{display:flex;align-items:flex-start;gap:7px;margin-top:7px;padding-top:7px;
+  border-top:1px solid var(--border);color:var(--muted);font-size:12px;line-height:1.35}
+.status-row #status{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;min-width:0}
+.status-dot{flex:none;width:9px;height:9px;border-radius:50%;background:#2ee59d;margin-top:3px;
+  box-shadow:0 0 0 3px rgba(46,229,157,.18)}
+/* Barra più alta: mode-switch, quick-actions e pannelli scendono. */
+.mode-switch{top:calc(112px + env(safe-area-inset-top))}
+.quick-actions{top:calc(112px + env(safe-area-inset-top))}
+.panel{top:calc(166px + env(safe-area-inset-top));max-height:calc(100dvh - 224px)}
+.settings-panel{top:calc(166px + env(safe-area-inset-top))}
+@media(min-width:760px){
+  .panel{top:174px}
+  .settings-panel{top:174px}
+  .mode-switch{top:calc(112px + env(safe-area-inset-top))}
+}
+@media(max-width:430px){
+  .topbar{padding:8px}
+  .topbar-main{gap:6px}
+  .status-row{font-size:11.5px;margin-top:6px;padding-top:6px}
+  .mode-switch{top:calc(106px + env(safe-area-inset-top))}
+  .quick-actions{top:calc(106px + env(safe-area-inset-top))}
+  .panel{top:calc(158px + env(safe-area-inset-top));max-height:calc(100dvh - 216px)}
+  .settings-panel{top:calc(158px + env(safe-area-inset-top))}
+}
+/* Diagnostica caricamento in Filtri */
+.diag-box{margin-top:14px;border:1px solid var(--border);border-radius:16px;padding:11px 12px;
+  background:rgba(255,255,255,.03);font-size:12px;line-height:1.5;color:var(--muted)}
+.diag-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px}
+.diag-head strong{color:var(--text);font-size:13px}
+.diag-actions{display:flex;gap:6px}
+.diag-actions button{border:1px solid var(--border);background:var(--chip);color:var(--text);
+  border-radius:999px;padding:6px 11px;font-size:12px;font-weight:750;cursor:pointer}
+.diag-actions button:hover{border-color:var(--accent)}
+.diag-body strong{color:var(--text)}
+.diag-src{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--border);padding:3px 0}
+.diag-src span:first-child{color:var(--text);font-weight:650}
+.diag-src span:last-child{text-align:right}
+.diag-err{color:#ff8fa3;margin-top:5px}
