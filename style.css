@@ -454,3 +454,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 
 /* Build n: etichette/confini sopra il meteo, più netti */
 .leaflet-labels-pane img{filter:brightness(1.45) contrast(1.2)}
+
+/* Build o: indicatore inseguimento + pulsante scheda attivo. */
+.follow-bar{position:absolute;z-index:1001;left:50%;transform:translateX(-50%);top:calc(168px + env(safe-area-inset-top));display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:999px;color:#fff;font-weight:800;font-size:13px;max-width:calc(100vw - 24px);box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.follow-bar[hidden]{display:none}
+.follow-bar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.follow-dot{width:9px;height:9px;border-radius:50%;background:#2ee59d;flex:none;box-shadow:0 0 0 4px rgba(46,229,157,.22);animation:followPulse 1.4s ease-in-out infinite}
+@keyframes followPulse{50%{box-shadow:0 0 0 7px rgba(46,229,157,.08)}}
+.follow-bar button{border:1px solid rgba(255,92,122,.65);background:rgba(255,92,122,.16);color:#fff;border-radius:999px;padding:6px 12px;font-weight:850;cursor:pointer}
+.detail-actions button.following{color:#2ee59d;border-color:#2ee59d;background:rgba(46,229,157,.12)}
+@media (max-width:760px){.follow-bar{top:calc(162px + env(safe-area-inset-top))}}

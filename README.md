@@ -438,3 +438,20 @@ dell'iPhone (Condividi → Aggiungi a Home) compare l'icona WAVRadar e
 si apre a tutto schermo. L'icona è anche il logo nella barra
 superiore, sostituita dall'avatar account se impostato nelle
 Impostazioni.
+
+## Build 20261230o — linea giorno/notte, insegui il mezzo, niente pausa
+
+- **Linea giorno/notte**: terminatore solare astronomico (algoritmo
+  NOAA, posizione del Sole da data/ora) con notte e fasce di
+  crepuscolo civile (-6°), nautico (-12°) e astronomico (-18°)
+  sfumate, linea alba/tramonto ambra, marcatore del Sole nel punto
+  subsolare. Toggle "Giorno/notte" nella barra meteo, attivo di
+  base e ricordato nel browser; aggiornamento ogni minuto e a fine
+  gesto. Le etichette restano sopra la notte, i mezzi sopra tutto.
+- **Insegui il mezzo**: pulsante "Insegui" nella scheda di aereo,
+  nave o satellite; la mappa resta centrata sul mezzo e lo segue a
+  ogni aggiornamento con pan dolce, zoom dell'utente rispettato.
+  Indicatore "Inseguo …" con pulsante Stop; l'inseguimento si ferma
+  anche trascinando la mappa o cambiando modalità.
+- **Pulsante pausa eliminato** dalla barra superiore e dalla logica:
+  gli aggiornamenti si sospendono solo a scheda nascosta.

@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230n";
+const BUILD = "20261230o";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -79,6 +79,10 @@ map.zoomControl.setPosition("topright");
 /* Pannelli canvas propri: meteo a zone sotto, sagome mezzi sopra.
    Un solo canvas per layer: migliaia di sagome senza migliaia di nodi DOM. */
 map.createPane("weatherPane"); map.getPane("weatherPane").style.zIndex = 350;
+/* Terminatore sopra meteo (350) e sotto etichette (430): la notte
+   scurisce la mappa ma nomi/confini restano leggibili sopra. */
+map.createPane("nightPane"); map.getPane("nightPane").style.zIndex = 390;
+map.getPane("nightPane").style.pointerEvents = "none";
 map.createPane("vehiclePane"); map.getPane("vehiclePane").style.zIndex = 460;
 map.getPane("weatherPane").style.pointerEvents = "none";
 map.getPane("vehiclePane").style.pointerEvents = "none";
@@ -92,6 +96,7 @@ function makeOverlay(paneName){
   return {canvas, ctx:canvas.getContext("2d")};
 }
 const weatherOverlay = makeOverlay("weatherPane");
+const nightOverlay = makeOverlay("nightPane");
 const vehicleOverlay = makeOverlay("vehiclePane");
 /* DPR: meteo a 1x (zone sfumate: la retina è solo spreco di pixel da
    riempire), mezzi 1.25 su telefono / 1.5 desktop. Prima entrambi 1.5:
@@ -100,12 +105,13 @@ const vehicleOverlay = makeOverlay("vehiclePane");
    "fa fatica se attivo contemporaneamente meteo pioggia vento"). */
 const DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.5);
 weatherOverlay.dpr = 1;
+nightOverlay.dpr = 1;
 vehicleOverlay.dpr = DPR;
 function sizeOverlays(){
   const size = map.getSize();
   if(!size.x || !size.y) return;
   const tl = map.containerPointToLayerPoint([0,0]);
-  for(const o of [weatherOverlay, vehicleOverlay]){
+  for(const o of [weatherOverlay, nightOverlay, vehicleOverlay]){
     /* Ridimensiona solo se cambia davvero: assegnare width/height a ogni
        ridisegno cancella e rialloca il canvas (costoso durante i gesti). */
     const w = Math.round(size.x * o.dpr), h = Math.round(size.y * o.dpr);
@@ -246,7 +252,7 @@ function persistFlights(){
     }catch(e){}
   }, 8000);
 }
-let paused = false, detailOpenSince = 0;
+let detailOpenSince = 0;
 let mode = "voli";
 try{ const saved = localStorage.getItem("mappa-voli-navi-mode"); if(saved==="voli"||saved==="navi"||saved==="satelliti") mode = saved; }catch(e){}
 let userLatLng = null, userMarker = null, userCircle = null, locateWatch = null;
@@ -799,7 +805,7 @@ function startCoverageQueue(missing, radius, militaryIds){
   const routes = flightRoutes(radius).filter(r=>!r.quota);
   let idx = 0;
   const step = async () => {
-    if(gen !== coverageGen || mode!=="voli" || paused || document.hidden) return;
+    if(gen !== coverageGen || mode!=="voli" || document.hidden) return;
     if(idx >= missing.length) return;
     const [lat,lon] = missing[idx++];
     const ordered = routes.map((_,k)=>routes[(idx+k)%routes.length]);
@@ -1412,6 +1418,7 @@ function drawVehicles(){
       drawn++;
     }
     try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
+    try{ followTick(); }catch(e){}
     diag.draw.lastAt = Date.now(); diag.draw.drawn = drawn;
     if(exactCount > 0 && drawn === 0 && !diag.draw.spriteOff){
       /* Mezzi in area ma zero sagome: riprova una volta senza sprite. */
@@ -1489,6 +1496,190 @@ function updateCounts(exactCount, catCounts){
     const el = $("#count-sat-"+k); if(el) el.textContent = mode==="satelliti" ? (catCounts[k]||0) : el.textContent;
   }
 }
+
+
+/* ---------- Linea giorno/notte (terminatore solare, build o) ----------
+   Posizione del Sole con algoritmo NOAA (precisione ~0,01°):
+   declinazione, ascensione retta e tempo siderale -> punto subsolare.
+   Altezza del Sole in ogni punto: sin(h)=sinφ·sinδ+cosφ·cosδ·cosH.
+   Bande: giorno h>0 trasparente; crepuscolo civile 0/-6°, nautico
+   -6/-12°, astronomico -12/-18°, notte piena sotto -18°, con
+   transizione morbida. Disegno su canvas piccolo (max 240 px lato)
+   ingrandito con smoothing: costo trascurabile, aggiornato ogni
+   minuto e a fine gesto. Linea alba/tramonto (h=0) più evidente,
+   linee crepuscolari tenui. Etichette (430) restano sopra la notte. */
+let dayNightOn = true;
+try{ dayNightOn = localStorage.getItem("waradar-daynight") !== "0"; }catch(e){}
+function sunPosition(date){
+  const rad = Math.PI/180;
+  const jd = date.getTime()/86400000 + 2440587.5;
+  const T = (jd - 2451545.0)/36525;
+  const L0 = ((280.46646 + T*(36000.76983 + 0.0003032*T)) % 360 + 360) % 360;
+  const M = 357.52911 + T*(35999.05029 - 0.0001537*T);
+  const e = 0.016708634 - T*(0.000042037 + 0.0000001267*T);
+  const Mr = M*rad;
+  const C = (1.914602 - T*(0.004817 + 0.000014*T))*Math.sin(Mr)
+          + (0.019993 - 0.000101*T)*Math.sin(2*Mr) + 0.000289*Math.sin(3*Mr);
+  const trueLong = L0 + C;
+  const omega = 125.04 - 1934.136*T;
+  const lambda = (trueLong - 0.00569 - 0.00478*Math.sin(omega*rad))*rad;
+  const eps0 = 23 + (26 + (21.448 - T*(46.815 + T*(0.00059 - T*0.001813)))/60)/60;
+  const eps = (eps0 + 0.00256*Math.cos(omega*rad))*rad;
+  const decl = Math.asin(Math.sin(eps)*Math.sin(lambda));
+  const ra = Math.atan2(Math.cos(eps)*Math.sin(lambda), Math.cos(lambda))/rad;
+  const gmst = ((280.46061837 + 360.98564736629*(jd-2451545) + 0.000387933*T*T) % 360 + 360) % 360;
+  let subLon = -(((gmst - ra) % 360) + 540) % 360 + 180; /* longitudine subsolare */
+  if(subLon > 180) subLon -= 360;
+  return {declDeg: decl/rad, subLat: decl/rad, subLon};
+}
+function sunAltitudeDeg(lat, lon, sun){
+  const rad = Math.PI/180;
+  const s = Math.sin(lat*rad)*Math.sin(sun.declDeg*rad)
+          + Math.cos(lat*rad)*Math.cos(sun.declDeg*rad)*Math.cos((lon-sun.subLon)*rad);
+  return Math.asin(clamp(s,-1,1))/rad;
+}
+function nightAlpha(altDeg){
+  /* Alpha continuo: 0 in pieno giorno, sale nei crepuscoli. */
+  if(altDeg >= 1) return 0;
+  if(altDeg >= -6) return 34 + (1-altDeg)/7*38;        /* civile */
+  if(altDeg >= -12) return 72 + (-6-altDeg)/6*38;      /* nautico */
+  if(altDeg >= -18) return 110 + (-12-altDeg)/6*34;    /* astronomico */
+  return 144;                                           /* notte piena */
+}
+let nightTimer = null;
+function drawDayNight(){
+  sizeOverlays();
+  const {ctx} = nightOverlay, size = map.getSize();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,size.x,size.y);
+  nightOverlay.canvas.style.opacity = dayNightOn ? "1" : "0";
+  if(!dayNightOn || size.x < 10) return;
+  const sun = sunPosition(new Date());
+  const W = Math.min(240, Math.max(96, Math.round(size.x/3)));
+  const H = Math.min(240, Math.max(96, Math.round(size.y/3)));
+  const small = document.createElement("canvas"); small.width = W; small.height = H;
+  const sctx = small.getContext("2d"), img = sctx.createImageData(W,H);
+  for(let j=0;j<H;j++) for(let i=0;i<W;i++){
+    const ll = map.containerPointToLatLng([(i+.5)/W*size.x, (j+.5)/H*size.y]);
+    const alt = sunAltitudeDeg(clamp(ll.lat,-89,89), ll.lng, sun);
+    const a = nightAlpha(alt);
+    if(a <= 0) continue;
+    const idx = (j*W+i)*4;
+    img.data[idx]=4; img.data[idx+1]=10; img.data[idx+2]=30; img.data[idx+3]=a;
+  }
+  sctx.putImageData(img,0,0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(small, 0, 0, size.x, size.y);
+  /* Linee h=0/-6/-12/-18: cerchi di altezza costante attorno al
+     punto subsolare, proiettati e spezzati ai salti di schermo. */
+  const rad = Math.PI/180;
+  const sv = [Math.cos(sun.subLat*rad)*Math.cos(sun.subLon*rad),
+              Math.cos(sun.subLat*rad)*Math.sin(sun.subLon*rad), Math.sin(sun.subLat*rad)];
+  const up = Math.abs(sv[2]) > .9 ? [1,0,0] : [0,0,1];
+  let u = [up[1]*sv[2]-up[2]*sv[1], up[2]*sv[0]-up[0]*sv[2], up[0]*sv[1]-up[1]*sv[0]];
+  const ul = Math.hypot(...u); u = u.map(v=>v/ul);
+  const v = [sv[1]*u[2]-sv[2]*u[1], sv[2]*u[0]-sv[0]*u[2], sv[0]*u[1]-sv[1]*u[0]];
+  for(const [alt, style, width, dash] of [
+      [0,"rgba(255,176,46,.85)",1.8,[]], [-6,"rgba(125,180,255,.35)",1,[5,5]],
+      [-12,"rgba(125,180,255,.25)",1,[4,6]], [-18,"rgba(125,180,255,.18)",1,[3,7]]]){
+    ctx.save(); ctx.strokeStyle = style; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    let prev = null;
+    for(let k=0;k<=180;k++){
+      const t = k/180*2*Math.PI, ca = Math.cos(alt*rad), sa = Math.sin(alt*rad);
+      const p = [0,1,2].map(i=>sv[i]*sa + (u[i]*Math.cos(t)+v[i]*Math.sin(t))*ca);
+      const lat = Math.asin(clamp(p[2],-1,1))/rad, lon = Math.atan2(p[1],p[0])/rad;
+      /* Copia del mondo coerente col centro vista. */
+      const c = map.getCenter();
+      const lon2 = lon + 360*Math.round((c.lng-lon)/360);
+      const pt = map.latLngToContainerPoint([lat, lon2]);
+      if(prev && Math.hypot(pt.x-prev.x, pt.y-prev.y) < size.x*.6) ctx.lineTo(pt.x, pt.y);
+      else ctx.moveTo(pt.x, pt.y);
+      prev = pt;
+    }
+    ctx.stroke(); ctx.restore();
+  }
+  /* Sole: piccolo marcatore nel punto subsolare se in vista. */
+  const c = map.getCenter();
+  const sp = map.latLngToContainerPoint([sun.subLat, sun.subLon + 360*Math.round((c.lng-sun.subLon)/360)]);
+  if(sp.x>-20 && sp.y>-20 && sp.x<size.x+20 && sp.y<size.y+20){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sp.x,sp.y,7,0,7);
+    ctx.fillStyle="rgba(255,209,102,.95)"; ctx.fill();
+    ctx.strokeStyle="rgba(255,140,0,.9)"; ctx.lineWidth=2; ctx.stroke();
+    ctx.restore();
+  }
+}
+function syncDayNightBtn(){
+  const b = $("#dayNightBtn"); if(!b) return;
+  b.setAttribute("aria-pressed", String(dayNightOn));
+}
+function initDayNight(){
+  syncDayNightBtn();
+  const b = $("#dayNightBtn");
+  if(b) b.onclick = ()=>{
+    dayNightOn = !dayNightOn;
+    try{ localStorage.setItem("waradar-daynight", dayNightOn?"1":"0"); }catch(e){}
+    syncDayNightBtn(); drawDayNight(); renderWeatherLegend();
+    setStatus(dayNightOn ? "Linea giorno/notte attiva: notte e crepuscoli in tempo reale" : "Linea giorno/notte spenta");
+  };
+  drawDayNight();
+  clearInterval(nightTimer);
+  nightTimer = setInterval(()=>{ if(dayNightOn && !document.hidden) drawDayNight(); }, 60000);
+}
+
+/* ---------- Insegui il mezzo (build o) ----------
+   La mappa resta centrata sul mezzo scelto e lo segue a ogni
+   aggiornamento posizione, con pan dolce e zoom dell'utente
+   rispettato. Stop: pulsante Stop, trascinamento mappa, cambio
+   modalità o selezione di un altro mezzo. */
+let followTarget = null, followLastPanAt = 0, followPanning = false;
+function followItem(){
+  if(!followTarget) return null;
+  return followTarget.kind==="flight" ? flights.get(String(followTarget.id).toLowerCase())
+       : followTarget.kind==="ship" ? ships.get(String(followTarget.id))
+       : satellites.get(String(followTarget.id));
+}
+function syncFollowUI(){
+  const bar = $("#followBar");
+  if(bar){
+    bar.hidden = !followTarget;
+    if(followTarget) $("#followText").textContent = "Inseguo " + followTarget.label;
+  }
+  document.querySelectorAll("[data-follow]").forEach(b=>{
+    const on = !!followTarget && b.dataset.follow === followTarget.kind+":"+followTarget.id;
+    b.classList.toggle("following", on);
+    b.innerHTML = icon("target","ic-sm") + (on ? "Inseguendo" : "Insegui");
+    b.setAttribute("aria-pressed", String(on));
+  });
+}
+function stopFollow(reason){
+  if(!followTarget) return;
+  followTarget = null; syncFollowUI();
+  if(reason) setStatus(reason);
+}
+function startFollow(kind, id, label){
+  followTarget = {kind, id:String(id), label};
+  syncFollowUI();
+  const it = followItem();
+  if(it) map.panTo([it.lat, it.lon], {animate:true, duration:.7});
+  setStatus("Inseguo " + label + ": trascina la mappa o tocca Stop per fermare");
+}
+function followTick(){
+  if(!followTarget || gesturing || document.hidden) return;
+  const it = followItem();
+  if(!it || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) return;
+  const now = Date.now();
+  if(now - followLastPanAt < 900) return;
+  const pt = map.latLngToContainerPoint([it.lat, it.lon]);
+  const size = map.getSize();
+  if(Math.hypot(pt.x-size.x/2, pt.y-size.y/2) < 14) return; /* già centrato */
+  followLastPanAt = now; followPanning = true;
+  map.panTo([it.lat, it.lon], {animate:true, duration:.85});
+  setTimeout(()=>{ followPanning = false; }, 950);
+}
+map.on("dragstart", ()=>stopFollow("Inseguimento fermato: hai spostato la mappa"));
+{ const stopBtn = $("#followStop"); if(stopBtn) stopBtn.onclick = ()=>stopFollow("Inseguimento fermato"); }
 
 /* ---------- Meteo a ZONE colorate (heatmap interpolata) ----------
    Griglia Open-Meteo densa sull'area visibile -> canvas piccolo
@@ -1658,7 +1849,7 @@ function drawWeather(){
 }
 let weatherCtl = null, weatherGen = 0;
 async function loadWeather(){
-  if(!weatherOn.size){ weatherData=null; drawWeather(); $("#weatherLegend").hidden=true; $("#weatherStatus").textContent=""; return; }
+  if(!weatherOn.size){ weatherData=null; drawWeather(); renderWeatherLegend(); $("#weatherStatus").textContent=""; return; }
   if(weatherCtl) weatherCtl.abort();
   weatherCtl = new AbortController();
   const gen = ++weatherGen, signal = weatherCtl.signal;
@@ -1745,6 +1936,7 @@ function gradientCss(stops, alpha=false){
 }
 function renderWeatherLegend(){
   const parts=[], st=weatherData?.stats;
+  if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.75),rgba(4,10,30,.95))"></div><span>linea ambra=alba/tramonto · fasce=crepuscoli</span></div>`);
   const fmt=(v,d=0)=>Number.isFinite(v)?v.toFixed(d).replace(".",","):"—";
   if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>${st?fmt(st.tempMin)+"…"+fmt(st.tempMax)+"°C in area":"-25…42°C"}</span></div>`);
   if(weatherOn.has("wind")) parts.push(`<div class="legend-row"><span>${icon("wind","ic-sm")}Vento</span><div class="legend-bar" style="background:${gradientCss(windStops,true)}"></div><span>${st?"max "+fmt(st.windMax)+" km/h · frecce=direzione":"0…90 km/h"}</span></div>`);
@@ -1851,10 +2043,10 @@ function setMode(next, refreshNow=true){
      sagome satellite non hanno mai avuto indicazioni famoso. */
   document.querySelectorAll("[data-famous-legend]").forEach(el=>{ el.hidden = mode === "satelliti"; });
   $("#search").placeholder = mode==="voli" ? "Cerca AZ610 o registrazione…" : mode==="navi" ? "Cerca MSC o MMSI…" : "Cerca ISS o NOAA…";
-  $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers(); trailLayer.clearLayers();
+  $("#detail").hidden = true; selected = null; selectedRoute = null; selectedShipRoute = null; detailToken++; detailOpenSince = 0; routeLayer.clearLayers(); trailLayer.clearLayers(); stopFollow();
   if(mode==="satelliti") startSatellites(); else stopSatellites();
   updateHidden(); renderMarkers(true);
-  if(refreshNow && !paused) scheduleRefresh(0);
+  if(refreshNow) scheduleRefresh(0);
 }
 $("#modeFlights").onclick = ()=>{ if(mode!=="voli") setMode("voli"); };
 $("#modeShips").onclick = ()=>{ if(mode!=="navi") setMode("navi"); };
@@ -1864,27 +2056,16 @@ document.querySelectorAll("[data-region]").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("[data-region]").forEach(x=>x.classList.toggle("active",x===b));
   const [center,zoom]=regions[b.dataset.region]; map.setView(center,zoom);
 });
-$("#pauseBtn").onclick=()=>{
-  paused=!paused; $("#pauseBtn").innerHTML=icon(paused?"play":"pause");
-  $("#pauseBtn").title=paused?"Riprendi aggiornamenti":"Pausa aggiornamenti";
-  $("#pauseBtn").setAttribute("aria-label",$("#pauseBtn").title);
-  setStatus(paused?"Aggiornamenti in pausa":"Aggiornamenti ripresi");
-  if(!paused) scheduleRefresh(0); else clearTimeout(refreshTimer);
-};
 /* Pulsante Aggiorna: aggiornamento manuale immediato di mezzi (area visibile)
    e meteo attivo, con feedback rotazione. Cache breve svuotata, così
    arrivano dati freschi e non quelli di 3 minuti fa; vista e zoom NON
-   vengono toccati. Se era in pausa, riprende anche gli aggiornamenti. */
+   vengono toccati. */
 let manualRefreshing = false;
 $("#refreshBtn").onclick = async ()=>{
   if(manualRefreshing) return;
   manualRefreshing = true;
   const btn = $("#refreshBtn");
   btn.classList.add("refreshing"); btn.disabled = true; btn.setAttribute("aria-busy","true");
-  if(paused){
-    paused = false;
-    $("#pauseBtn").innerHTML = icon("pause"); $("#pauseBtn").title = "Pausa aggiornamenti"; $("#pauseBtn").setAttribute("aria-label","Pausa aggiornamenti");
-  }
   clearTimeout(refreshTimer); clearTimeout(moveDebounce); clearTimeout(weatherTimer);
   emptyRetries = 0;
   fetchCache.clear();
@@ -2617,7 +2798,7 @@ function renderDiagnosticsInner(){
     return `<div class="diag-src"><span>${esc(name)}</span><span>${esc(state)}</span></div>`;
   }).join("");
   el.innerHTML =
-    `<div>Build <strong>${BUILD}</strong> · modalità ${mode} · ${paused?"in pausa":"attivo"} · zoom ${map.getZoom()} · centro ${c.lat.toFixed(2)}, ${c.lng.toFixed(2)}</div>`+
+    `<div>Build <strong>${BUILD}</strong> · modalità ${mode} · attivo · zoom ${map.getZoom()} · centro ${c.lat.toFixed(2)}, ${c.lng.toFixed(2)}</div>`+
     `<div>Mezzi in memoria <strong>${mem}</strong> · in quest'area <strong>${inAreaAll}</strong> · mostrati coi filtri <strong>${inAreaShown}</strong></div>`+
     `<div>Disegno: canvas <strong>${diag.draw.canvasW}×${diag.draw.canvasH}</strong> · sagome ultimo frame <strong>${diag.draw.drawn}</strong> · cap <strong>${diag.draw.cap}</strong> · sprite ${diag.draw.spriteOff?"disattivati (fallback diretto)":"attivi"} · fallback ${diag.draw.fallbacks}${diag.draw.error?` · ultimo errore disegno: ${esc(diag.draw.error)}`:""}</div>`+
     `<div>Filtri nascosti: ${hiddenCats.length ? esc(hiddenCats.map(k=>cats[k].label).join(", ")) : "nessuno"} · ultimo refresh ${ago(diag.lastRefreshAt)} · ultima fonte ok ${ago(diag.lastOkAt)} · recuperi automatici ${diag.recoveries}</div>`+
@@ -2627,7 +2808,7 @@ function renderDiagnosticsInner(){
 function armWatchdog(gen){
   clearTimeout(watchdogTimer);
   watchdogTimer = setTimeout(()=>{
-    if(gen !== refreshGen || paused || document.hidden || mode==="satelliti") return;
+    if(gen !== refreshGen || document.hidden || mode==="satelliti") return;
     const all = countInArea(false), shown = countInArea(true);
     if(shown > 0) return;
     if(all > 0){ /* mezzi ci sono ma i filtri utente li nascondono: avvisa, non azzerare */
@@ -2649,7 +2830,7 @@ function armWatchdog(gen){
 /* ---------- Refresh intelligente ---------- */
 function refreshInterval(){ const z=map.getZoom(); return z<=3?60000 : z<=6?35000 : 18000; }
 async function refresh(){
-  if(paused || document.hidden) return;
+  if(document.hidden) return;
   if(mode==="satelliti"){ await refreshSatellites(); checkFavorites(); tryOpenPending(); return; }
   const gen = ++refreshGen;
   diag.refreshes++; diag.lastRefreshAt = Date.now(); armWatchdog(gen);
@@ -2696,14 +2877,14 @@ async function refresh(){
 function armRefreshTimer(){
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(()=>{
-    /* Pausa automatica: scheda nascosta o dettaglio aperto da più di 20 s. */
+    /* Sospensione automatica: scheda nascosta o dettaglio aperto da più di 20 s. */
     if(document.hidden || (detailOpenSince && Date.now()-detailOpenSince > 20000)){ armRefreshTimer(); return; }
     refresh();
   }, refreshInterval());
 }
 function scheduleRefresh(delay=700){
   clearTimeout(moveDebounce);
-  moveDebounce = setTimeout(()=>{ if(!paused && !document.hidden) refresh(); }, delay);
+  moveDebounce = setTimeout(()=>{ if(!document.hidden) refresh(); }, delay);
 }
 /* Gesti: durante pan il canvas nel pane trasla gratis con la mappa
    (posizioni giuste, zero lavoro). Durante lo zoom Leaflet SCALA il
@@ -2716,17 +2897,19 @@ map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTim
      2,5 s sblocca contatore e canvas invece di restare congelati. */
   gestureEndTimer = setTimeout(()=>{ gesturing = false; zooming = false;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
+    nightOverlay.canvas.style.opacity = dayNightOn ? "1" : "0";
     forceNextCount = true; renderMarkers(true); }, 2500); });
 map.on("zoomstart", ()=>{ zooming = true;
   vehicleOverlay.canvas.style.opacity = "0";
   weatherOverlay.canvas.style.opacity = "0";
+  nightOverlay.canvas.style.opacity = "0";
 });
 map.on("moveend zoomend", ()=>{ zooming = false;
   syncLabels();
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   emptyRetries = 0;              /* nuova area: nuovi tentativi di caricamento */
-  renderMarkers(true); drawWeather(); /* icone subito, dai dati già in memoria */
+  renderMarkers(true); drawWeather(); drawDayNight(); /* icone subito, dai dati già in memoria */
   /* Contatore: resta congelato durante tutto il gesto (inclusa inerzia e
      moveend ripetuti) e si aggiorna UNA volta, 400 ms dopo l'ultimo
      movimento. Prima si sbloccava al primo moveend e poi saltava a ogni
@@ -2739,7 +2922,7 @@ map.on("moveend zoomend", ()=>{ zooming = false;
 });
 document.addEventListener("visibilitychange", ()=>{
   if(document.hidden){ clearTimeout(refreshTimer); if(refreshCtl) refreshCtl.abort(); }
-  else if(!paused) scheduleRefresh(150);
+  else scheduleRefresh(150);
 });
 
 /* ---------- Ricerca ---------- */
@@ -3406,7 +3589,7 @@ function startSatellites(){
   refreshIssLive();
   clearInterval(satTimer);
   satTimer = setInterval(()=>{ /* moto fluido: ricalcolo ogni secondo */
-    if(mode!=="satelliti" || paused || document.hidden) return;
+    if(mode!=="satelliti" || document.hidden) return;
     updateSatPositions(); renderMarkers();
     if(selected?.kind==="sat") syncSatDetail();
   }, 1000);
@@ -3705,12 +3888,18 @@ function itemState(kind, id){
 }
 function detailActionsHtml(kind, id, label){
   const saved = playlists.some(pl=>pl.type===kind && pl.items.some(it=>it.kind===kind && String(it.id)===String(id)));
+  const following = !!followTarget && followTarget.kind===kind && String(followTarget.id)===String(id);
   return `<div class="detail-actions">
+    <button type="button" data-follow="${kind}:${esc(String(id))}" class="${following?"following":""}" aria-pressed="${following}">${icon("target","ic-sm")}${following?"Inseguendo":"Insegui"}</button>
     <button type="button" data-addto class="${saved?"saved":""}">${icon("star","ic-sm")}${saved?"In playlist":"Playlist"}</button>
     <button type="button" data-share>${icon("share","ic-sm")}Condividi</button></div>`;
 }
 function bindDetailActions(kind, id, label){
-  const add = document.querySelector("[data-addto]"), sh = document.querySelector("[data-share]");
+  const add = document.querySelector("[data-addto]"), sh = document.querySelector("[data-share]"), fol = document.querySelector("[data-follow]");
+  if(fol) fol.onclick = ()=>{
+    if(followTarget && followTarget.kind===kind && String(followTarget.id)===String(id)) stopFollow("Inseguimento fermato");
+    else startFollow(kind, id, label);
+  };
   if(add) add.onclick = ()=>openAddTo(kind, id, label);
   if(sh) sh.onclick = ()=>openShare({kind, id}, label);
 }
@@ -3886,7 +4075,8 @@ if(shared.mode) mode = shared.mode;
 setMode(mode, false);
 if(shared.lat!==null && shared.lon!==null) map.setView([shared.lat, shared.lon], shared.zoom ?? map.getZoom());
 if(shared.sel){ pendingSelection = shared.sel; pendingTries = 0; }
-if(settings.defaultWeather.length) applyDefaultWeather();
+initDayNight();
+if(settings.defaultWeather.length) applyDefaultWeather(); else renderWeatherLegend();
 refresh();
 console.info("WAVRadar build",BUILD);
 
