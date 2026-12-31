@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231k";
+const BUILD = "20261231l";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -128,6 +128,8 @@ map.createPane("weatherPane"); map.getPane("weatherPane").style.zIndex = 350;
    scurisce la mappa ma nomi/confini restano leggibili sopra. */
 map.createPane("nightPane"); map.getPane("nightPane").style.zIndex = 390;
 map.getPane("nightPane").style.pointerEvents = "none";
+map.createPane("tzPane"); map.getPane("tzPane").style.zIndex = 410;
+map.getPane("tzPane").style.pointerEvents = "none";
 map.createPane("vehiclePane"); map.getPane("vehiclePane").style.zIndex = 460;
 map.getPane("weatherPane").style.pointerEvents = "none";
 map.getPane("vehiclePane").style.pointerEvents = "none";
@@ -1998,6 +2000,79 @@ function initDayNight(){
   nightTimer = setInterval(()=>{ if(dayNightOn && !document.hidden) drawDayNight(); }, 30000);
 }
 
+
+/* ---------- Fusi orari (build l) ----------
+   Layer semplificato dichiarato: confini = meridiani teorici ogni
+   15 gradi (i confini reali seguono stati/regioni e ora legale),
+   etichette sulle zone principali con offset UTC e ora locale veri
+   calcolati dal browser via Intl/IANA, aggiornati ogni minuto.
+   Pane 410: sopra mappa/meteo/notte, sotto etichette e veicoli. */
+let timeZonesOn = false;
+try{ timeZonesOn = localStorage.getItem("waradar-timezones")==="1"; }catch(e){}
+const TZ_ZONES = [
+  ["Honolulu",21.3,-157.8,"Pacific/Honolulu"],["Anchorage",61.2,-149.9,"America/Anchorage"],
+  ["Los Angeles",34.1,-118.2,"America/Los_Angeles"],["Denver",39.7,-105.0,"America/Denver"],
+  ["Chicago",41.9,-87.6,"America/Chicago"],["New York",40.7,-74.0,"America/New_York"],
+  ["Santiago",-33.4,-70.7,"America/Santiago"],["San Paolo",-23.6,-46.6,"America/Sao_Paulo"],
+  ["Azzorre",38.7,-27.2,"Atlantic/Azores"],["Londra",51.5,-0.1,"Europe/London"],
+  ["Roma",41.9,12.5,"Europe/Rome"],["Atene",38.0,23.7,"Europe/Athens"],
+  ["Istanbul",41.0,29.0,"Europe/Istanbul"],["Dubai",25.2,55.3,"Asia/Dubai"],
+  ["Karachi",24.9,67.0,"Asia/Karachi"],["Delhi",28.6,77.2,"Asia/Kolkata"],
+  ["Dhaka",23.8,90.4,"Asia/Dhaka"],["Bangkok",13.8,100.5,"Asia/Bangkok"],
+  ["Pechino",39.9,116.4,"Asia/Shanghai"],["Tokyo",35.7,139.7,"Asia/Tokyo"],
+  ["Sydney",-33.9,151.2,"Australia/Sydney"],["Auckland",-36.8,174.8,"Pacific/Auckland"],
+  ["Mosca",55.8,37.6,"Europe/Moscow"],["Il Cairo",30.0,31.2,"Africa/Cairo"],
+  ["Lagos",6.5,3.4,"Africa/Lagos"],["Johannesburg",-26.2,28.0,"Africa/Johannesburg"],
+  ["Città del Messico",19.4,-99.1,"America/Mexico_City"],["Toronto",43.7,-79.4,"America/Toronto"]
+];
+const tzGroup = L.layerGroup();
+const tzRenderer = L.canvas({pane:"tzPane", padding:.5});
+for(let off=-12; off<=12; off++){
+  const lon = off*15 - 7.5;
+  if(lon < -180 || lon > 180) continue;
+  L.polyline([[-58,lon],[76,lon]], {renderer:tzRenderer, pane:"tzPane", interactive:false,
+    color:"rgba(125,211,252,.55)", weight:1, dashArray:"5 6"}).addTo(tzGroup);
+}
+const tzMarkers = TZ_ZONES.map(([name,lat,lon,tz])=>{
+  const m = L.marker([lat,lon], {pane:"tzPane", interactive:false, keyboard:false,
+    icon:L.divIcon({className:"", html:"", iconSize:null})}).addTo(tzGroup);
+  return {name, tz, marker:m};
+});
+function tzOffsetLabel(tz, date){
+  try{
+    const parts = new Intl.DateTimeFormat("en-US",{timeZone:tz, timeZoneName:"longOffset"}).formatToParts(date);
+    const v = (parts.find(p=>p.type==="timeZoneName")||{}).value || "";
+    return v.replace("GMT","UTC") || "UTC";
+  }catch(e){ return "UTC"; }
+}
+function drawTimeZones(){
+  if(!timeZonesOn){ if(map.hasLayer(tzGroup)) map.removeLayer(tzGroup); return; }
+  if(!map.hasLayer(tzGroup)) tzGroup.addTo(map);
+  const now = new Date();
+  for(const z of tzMarkers){
+    let time = "";
+    try{ time = new Intl.DateTimeFormat("it-IT",{timeZone:z.tz, hour:"2-digit", minute:"2-digit"}).format(now); }catch(e){}
+    z.marker.setIcon(L.divIcon({className:"", iconSize:null,
+      html:`<div class="tz-label">${z.name} ${time}<small>${tzOffsetLabel(z.tz, now)}</small></div>`}));
+  }
+}
+function syncTimeZoneBtn(){
+  const b = $("#timeZoneBtn"); if(!b) return;
+  b.setAttribute("aria-pressed", String(timeZonesOn));
+}
+function initTimeZones(){
+  syncTimeZoneBtn();
+  const b = $("#timeZoneBtn");
+  if(b) b.onclick = ()=>{
+    timeZonesOn = !timeZonesOn;
+    try{ localStorage.setItem("waradar-timezones", timeZonesOn?"1":"0"); }catch(e){}
+    syncTimeZoneBtn(); drawTimeZones(); renderWeatherLegend();
+    setStatus(timeZonesOn ? "Fusi orari attivi (confini semplificati)" : "Fusi orari spenti");
+  };
+  drawTimeZones();
+  setInterval(()=>{ if(timeZonesOn && !document.hidden) drawTimeZones(); }, 30000);
+}
+
 /* ---------- Insegui il mezzo (build o, velo alleggerito build p) ----------
    La mappa resta centrata sul mezzo scelto e lo segue a ogni
    aggiornamento posizione, con pan dolce e zoom dell'utente
@@ -2355,6 +2430,7 @@ function gradientCss(stops, alpha=false){
 }
 function renderWeatherLegend(){
   const parts=[], st=weatherData?.stats;
+  if(typeof timeZonesOn!=="undefined" && timeZonesOn) parts.push(`<div class="legend-row"><span>${icon("clock","ic-sm")}Fusi orari</span><div class="legend-bar" style="background:repeating-linear-gradient(90deg,rgba(125,211,252,.9) 0 2px,transparent 2px 14px)"></div><span>confini semplificati · ora locale zone principali</span></div>`);
   if(dayNightOn) parts.push(`<div class="legend-row"><span>${icon("moon","ic-sm")}Notte</span><div class="legend-bar" style="background:linear-gradient(90deg,rgba(255,209,102,.9),rgba(70,110,190,.45),rgba(12,28,66,.62))"></div><span>linea ambra = alba/tramonto · blu = notte</span></div>`);
   const fmt=(v,d=0)=>Number.isFinite(v)?v.toFixed(d).replace(".",","):"—";
   if(weatherOn.has("temp")) parts.push(`<div class="legend-row"><span>${icon("thermo","ic-sm")}Temp.</span><div class="legend-bar" style="background:${gradientCss(tempStops)}"></div><span>${st?fmt(st.tempMin)+"…"+fmt(st.tempMax)+"°C in area":"-25…42°C"}</span></div>`);
@@ -4715,6 +4791,7 @@ setMode(mode, false);
 if(shared.lat!==null && shared.lon!==null) map.setView([shared.lat, shared.lon], shared.zoom ?? map.getZoom());
 if(shared.sel){ pendingSelection = shared.sel; pendingTries = 0; }
 initDayNight();
+initTimeZones();
 if(settings.defaultWeather.length) applyDefaultWeather(); else renderWeatherLegend();
 refresh();
 console.info("WAVRadar build",BUILD);

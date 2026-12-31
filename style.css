@@ -574,3 +574,7 @@ body.nav-mode .leaflet-control-zoom{display:none}
   .map-style-switch button{padding:3px 3px;font-size:8px}
   .map-style-switch .style-swatch{width:16px;height:11px}
 }
+
+/* Build l: etichette fusi orari */
+.tz-label{background:rgba(7,17,31,.82);border:1px solid rgba(125,211,252,.55);border-radius:8px;color:#e0f2fe;font-size:11px;font-weight:700;line-height:1.25;padding:3px 6px;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.tz-label small{display:block;font-size:10px;font-weight:600;color:#bae6fd}

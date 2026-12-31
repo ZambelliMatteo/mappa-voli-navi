@@ -1,3 +1,9 @@
+## Build 20261231l — fusi orari (2026-12-31)
+
+- Toggle **Fusi orari** nella barra meteo in basso, scelta ricordata.
+- Confini semplificati dichiarati: meridiani teorici ogni 15°, i confini reali seguono stati/regioni e ora legale.
+- Etichette zone principali del mondo con ora locale e offset UTC veri calcolati dal browser (Intl/IANA), aggiornati ogni minuto, sopra la mappa e sotto i veicoli.
+
 # WAVRadar — voli, navi e satelliti in tempo reale
 
 ## Build 20261231k — icone modalità ripristinate (2026-12-31)
