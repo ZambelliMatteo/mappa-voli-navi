@@ -655,3 +655,24 @@ ricevitori ADS-B volontari, AIS satellitare in pieno oceano a
 pagamento, catalogo satelliti letteralmente completo (decine di
 migliaia di oggetti inclusi detriti: Starlink intero resta campione per peso sul telefono), militari che bloccano
 il tracciamento.
+
+## Build 20261231h — aereo sopra la testa non trovato (Roma, 2026-12-31)
+
+Cause probabili diagnosticate: (1) filtri con categorie nascoste (negli
+screenshot di Matteo il badge Filtri segnava 7 categorie nascoste: un
+mezzo di una di quelle categorie non compare anche se le fonti lo
+vedono); (2) a vista larga il campione di disegno per hash poteva
+scartare proprio il mezzo vicino/basso; (3) il primo caricamento
+partiva prima della posizione GPS e il centro utente era prioritario
+solo da zoom 6; (4) limiti reali delle fonti: aerei senza ADS-B
+(militari, alcuni privati/elicotteri), MLAT con ritardo, bassa quota
+schermata da edifici/terreno per i ricevitori volontari.
+
+Correzioni: query ravvicinata dedicata 50 nm attorno alla posizione
+GPS in parallelo al primo giro; posizione utente sempre tra i primi
+centri; refresh immediato alla prima posizione GPS e alla riapertura
+da cache (pageshow); campione di disegno con priorita assoluta ad
+aerei entro 80 km e sotto 3.000 m e ai piu vicini; riga di stato che
+dichiara categorie nascoste dai Filtri e distanza dell'aereo mostrato
+piu vicino (o che nessuno entro 25 km risulta nelle fonti). I filtri
+utente non vengono mai azzerati in automatico.

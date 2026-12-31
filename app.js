@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231g";
+const BUILD = "20261231h";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -789,6 +789,11 @@ async function loadFlights(signal){
   for(let i=0,added=true;added;i++){ added=false;
     for(const sec of sectors) if(sec[i]){ balanced.push(sec[i]); added=true; } }
   const centers = [priority, ...head, ...balanced];
+  /* Build h: posizione GPS sempre tra i primi centri interrogati,
+     anche a vista larga/mondo (prima solo da zoom 6 e se in vista):
+     l'aereo sopra la testa deve arrivare col primo giro. */
+  if(userLatLng && !centers.some(q=>near(q,userLatLng)))
+    centers.splice(1, 0, [userLatLng[0], userLatLng[1]]);
   const southFr=clamp(b.getSouth(),-80,80), northFr=clamp(b.getNorth(),-80,80), westFr=clamp(b.getWest(),-180,180), eastFr=clamp(b.getEast(),-180,180);
   const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
@@ -898,7 +903,22 @@ async function loadFlights(signal){
     }
     if(!got) errors++;
   };
-  await fetchPriority(priority);
+  /* Build h: query ravvicinata dedicata (raggio 50 nm) attorno alla
+     posizione GPS, in parallelo al centro prioritario: bassa quota e
+     mezzi vicini non si perdono nelle risposte enormi da 250 nm o
+     nel cap Flightradar24. Cache 60 s per non martellare le fonti. */
+  const nearJob = (async ()=>{
+    if(!userLatLng) return;
+    const nearRoutes = flightRoutes(50).filter(r=>!r.quota);
+    await Promise.allSettled(nearRoutes.slice(0,2).map(async route=>{
+      try{
+        const data = await fetchJson(route.url(userLatLng[0],userLatLng[1]), 6000, signal, 60000);
+        sourceOk(route.label); merge(data, route.label);
+      }catch(e){ if(!signal.aborted) sourceFailed(route.label, e); }
+    }));
+  })();
+  await Promise.allSettled([fetchPriority(priority), nearJob]);
+  if(signal.aborted) throw new Error("abort");
   if(signal.aborted) throw new Error("abort");
   /* Feed militari SOLO in background, mai bloccante (prima: fino a 3
      tentativi sequenziali da 9 s PRIMA del primo aereo a zoom largo).
@@ -1402,6 +1422,26 @@ function drawShipShape(ctx, cat, s, color){
 function stableHash(str){ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))|0; return h; }
 function distributedSample(items, cap, sampleBounds){
   if(items.length <= cap) return items;
+  /* Build h (aereo sopra la testa non trovato, Roma 2026-12-31): a
+     vista larga il campione per hash poteva scartare proprio il mezzo
+     vicino/basso che l'utente sta guardando. Priorita assoluta nel
+     disegno: aerei entro 80 km dalla posizione GPS (o centro mappa)
+     e a bassa quota (<=3.000 m), poi i piu vicini in assoluto, fino
+     a meta cap; il resto resta campione distribuito geografico. */
+  const ref = userLatLng ? {lat:userLatLng[0], lon:userLatLng[1]}
+    : {lat:map.getCenter().lat, lon:map.getCenter().lng};
+  const scored = items.map(it=>{
+    const km = haversineKm(ref.lat, ref.lon, it.lat, it.lon);
+    const altM = Number.isFinite(it.alt_baro) ? it.alt_baro*0.3048 : 99999;
+    const lowNear = km <= 80 && altM <= 3000;
+    return {it, km, score:(lowNear?0:1e9) + km*10 + Math.min(altM,12000)/100};
+  }).sort((a,b)=>a.score-b.score);
+  const priorityItems = scored.slice(0, Math.floor(cap/2)).map(x=>x.it);
+  const prioritySet = new Set(priorityItems);
+  const restCap = cap - priorityItems.length;
+  items = items.filter(it=>!prioritySet.has(it));
+  if(items.length <= restCap) return [...priorityItems, ...items];
+  cap = restCap;
   /* Ordine stabile per hash id: campione uguale a ogni ridisegno
      (niente sfarfallio) e non sbilanciato sugli hub caricati per primi. */
   for(const it of items) if(it._h===undefined) it._h = stableHash(String(it.hex||it.mmsi));
@@ -1428,7 +1468,7 @@ function distributedSample(items, cap, sampleBounds){
     if(!added) break;
     round++;
   }
-  return out;
+  return [...priorityItems, ...out];
 }
 let renderQueued = false, lastDrawAt = 0, renderTimer = null;
 let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: veicoli nascosti fino a fine zoom (build g) */
@@ -3220,7 +3260,25 @@ async function refresh(){
       else { emptyRetries = 0; armRefreshTimer(); }
     } else {
       emptyRetries = 0;
-      setStatus(`Aggiornato ${now} · ${inArea} ${mode==="voli" ? "aerei" : "navi"} in area` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · copertura ${coverageLoaded}/${coverageTotal}…` : ""));
+      /* Build h: stato che spiega perche un mezzo sopra la testa puo
+         non vedersi: categorie nascoste dai filtri e distanza del
+         mezzo mostrato piu vicino alla posizione GPS. */
+      let extra = "";
+      if(mode==="voli"){
+        const hiddenN = Object.keys(flightCats).filter(k=>!activeFlights.has(k)).length;
+        if(hiddenN) extra += ` · ${hiddenN} categorie nascoste dai Filtri`;
+        if(userLatLng){
+          let bestKm = Infinity;
+          for(const a of flights.values())
+            if(activeFlights.has(a.category))
+              bestKm = Math.min(bestKm, haversineKm(userLatLng[0],userLatLng[1],a.lat,a.lon));
+          extra += Number.isFinite(bestKm)
+            ? (bestKm <= 25 ? ` · aereo piu vicino ${bestKm.toFixed(0)} km da te`
+                            : ` · nessun aereo entro 25 km da te nelle fonti (piu vicino ${bestKm.toFixed(0)} km)`)
+            : " · nessun aereo vicino a te nelle fonti";
+        }
+      }
+      setStatus(`Aggiornato ${now} · ${inArea} ${mode==="voli" ? "aerei" : "navi"} in area` + (mode==="voli" && coverageLoaded < coverageTotal ? ` · copertura ${coverageLoaded}/${coverageTotal}…` : "") + extra);
     }
   }catch(e){ /* abort: un refresh più nuovo è già partito */ }
   finally{ if(gen===refreshGen && !emptyRetries) armRefreshTimer(); }
@@ -3338,6 +3396,9 @@ document.addEventListener("visibilitychange", ()=>{
   if(document.hidden){ clearTimeout(refreshTimer); if(refreshCtl) refreshCtl.abort(); }
   else scheduleRefresh(150);
 });
+/* Build h: riapertura da Home/cache iOS (pageshow bfcache): refresh
+   immediato, mai dati vecchi di minuti all'apertura. */
+window.addEventListener("pageshow", e=>{ if(e.persisted) scheduleRefresh(100); });
 
 /* ---------- Ricerca ---------- */
 async function search(){
@@ -3386,6 +3447,10 @@ function locate(center=false){
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
     if(center){ map.setView(userLatLng,Math.max(map.getZoom(),9)); center=false; }
     if(visibleFlightsOnly) renderVisibleFlightsList(true);
+    /* Build h: alla prima posizione GPS ricarica subito attorno a te
+       (prima il primo giro partiva senza posizione e il mezzo sopra
+       la testa arrivava solo al refresh successivo, 18-60 s dopo). */
+    if(!locate._firstFix){ locate._firstFix = true; if(mode==="voli") scheduleRefresh(100); }
   },err=>setStatus("Posizione non disponibile: controlla il permesso"),
   {enableHighAccuracy:false,maximumAge:30000,timeout:15000});
 }
