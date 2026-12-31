@@ -1,5 +1,12 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231e — niente sfarfallio veicoli in zoom/pan
+
+- Rimossa la dissolvenza dei veicoli durante il pinch (fade out/in era lo sfarfallio segnalato): veicoli e meteo restano visibili per tutto il gesto.
+- Durante pan e pinch i canvas non vengono ridisegnati: gli stessi pixel seguono la geografia con transform CSS ancorata (traslazione in pan, scala attorno al punto ancorato in pinch, coalescenza a un aggiornamento per frame). Ridisegno nitido solo a fine gesto, o un solo ri-ancoraggio se il pan supera il margine pre-disegnato.
+- Refresh dati durante il gesto rinviato a fine gesto: niente clearRect a metà movimento.
+- Campione a vista larga su celle geografiche fisse (non più celle schermo): spostando la mappa i veicoli mostrati non si rimescolano. Cap disegno stabile durante il gesto e adattamento più dolce fuori gesto; misura sagome continua con lo zoom frazionario; cache sprite con sfratto parziale invece di svuotamento totale.
+
 ## Build 20261231d — categoria Elicotteri militari (sagoma rossa)
 
 - Nuova categoria/filtro **Elicotteri militari**: elicotteri militari e delle forze dell'ordine (es. AW169 VOLPE Guardia di Finanza, AW139 IAM Aeronautica) restano militari ma con sagoma elicottero **rossa** e categoria propria in scheda, distinta da Militari (aerei) e da Elicotteri civili ciano. Legenda in Filtri.

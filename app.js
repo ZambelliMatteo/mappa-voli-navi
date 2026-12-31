@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231d";
+const BUILD = "20261231e";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -175,8 +175,25 @@ function sizeOverlays(){
 function anchorOverlay(o){
   const {padX, padY} = overlayGeometry(o);
   o.anchor = {x:-padX, y:-padY, padX, padY};
+  o.anchorCenter = map.getCenter(); o.anchorZoom = map.getZoom();
+  o.canvas.style.transformOrigin = "0 0";
   o.canvas.style.transform = `translate(${-padX}px,${-padY}px)`;
   o.anchored = true;
+}
+/* Build e anti-sfarfallio: durante pan/pinch i canvas NON vengono
+   ridisegnati ne dissolti. Gli stessi pixel seguono la geografia con
+   una transform CSS (traslazione pan, scala pinch attorno al punto
+   ancorato): zero clearRect, zero fade, zero campione che cambia.
+   Ridisegno nitido solo a fine gesto o se il pan supera il margine. */
+function followOverlayTransform(o){
+  if(!o.anchorCenter) return {dx:0, dy:0, scale:1};
+  const {size, padX, padY} = overlayGeometry(o);
+  const pt = map.latLngToContainerPoint(o.anchorCenter);
+  const scale = Math.pow(2, map.getZoom() - o.anchorZoom);
+  const tx = pt.x - scale*(padX + size.x/2);
+  const ty = pt.y - scale*(padY + size.y/2);
+  o.canvas.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
+  return {dx: pt.x - size.x/2, dy: pt.y - size.y/2, scale};
 }
 sizeOverlays();
 for(const o of [weatherOverlay, vehicleOverlay]) anchorOverlay(o);
@@ -1222,8 +1239,10 @@ function shapeSize(){
   /* Sagome proporzionali allo zoom: piccole a vista larga (8-11 px,
      niente massa illeggibile), grandi solo zoomando. Prima 16 px già
      a zoom continentale: Europa/Iberia una massa arancione (video). */
-  const z=map.getZoom();
-  return Math.round((z<=2?8 : z===3?9 : z===4?10 : z===5?11 : z===6?13 : z===7?15 : z===8?17 : z<=10?19 : 21) * settings.shapeScale);
+  const z=map.getZoom(), table=[8,8,8,9,10,11,13,15,17,19,19,21];
+  const lo=Math.max(0,Math.min(table.length-1,Math.floor(z))), hi=Math.min(table.length-1,lo+1);
+  const base=table[lo]+(table[hi]-table[lo])*(z-lo); /* continuo: niente salto misura a fine pinch */
+  return Math.max(6, Math.round(base*settings.shapeScale*2)/2);
 }
 let capFactor = 1, drawEmaMs = 0; /* cap adattivo alle prestazioni reali */
 function drawCap(){
@@ -1385,17 +1404,18 @@ function distributedSample(items, cap, sampleBounds){
   for(const it of items) if(it._h===undefined) it._h = stableHash(String(it.hex||it.mmsi));
   items = [...items].sort((a,b)=>a._h-b._h);
   const b = sampleBounds || map.getBounds();
-  const cols = 64, rows = 44, cells = new Map();
+  /* Celle GEOGRAFICHE fisse (gradi, potenza di 2): spostando la mappa
+     un mezzo resta nella stessa cella e il campione non si rimescola
+     (prima celle schermo: veicoli che apparivano/sparivano in pan). */
+  const span = Math.max(0.05, b.getEast()-b.getWest());
+  const cell = Math.pow(2, Math.round(Math.log2(span/64)));
+  const cells = new Map();
   for(const it of items){
-    const cx = Number.isFinite(it._x) ? clamp(Math.floor(it._x/900*cols),0,cols-1)
-      : clamp(Math.floor((it.lon-b.getWest())/(b.getEast()-b.getWest())*cols),0,cols-1);
-    const cy = Number.isFinite(it._y) ? clamp(Math.floor(it._y/900*rows),0,rows-1)
-      : clamp(Math.floor((it.lat-b.getSouth())/(b.getNorth()-b.getSouth())*rows),0,rows-1);
-    const key = cy*cols+cx;
+    const key = Math.floor(it.lat/cell)+":"+Math.floor(it.lon/cell);
     if(!cells.has(key)) cells.set(key, []);
     cells.get(key).push(it);
   }
-  const lists = [...cells.values()], out = [];
+  const lists = [...cells.entries()].sort((a,b)=>stableHash(a[0])-stableHash(b[0])).map(e=>e[1]), out = [];
   let round = 0;
   while(out.length < cap){
     let added = false;
@@ -1427,7 +1447,8 @@ function vehicleSprite(kind, cat, type, s, headingDeg, famous=false){
     if(sp) return sp;
     /* Cache sprite contenuta: centinaia di canvas/context su iOS possono
        esaurire memoria/context e far fallire il disegno in silenzio. */
-    if(spriteCache.size > 240) spriteCache.clear();
+    if(spriteCache.size > 360){ /* sfratto parziale: mai svuotare tutto (rigenerazione = sfarfallio) */
+      let n = 120; for(const k of spriteCache.keys()){ spriteCache.delete(k); if(--n<=0) break; } }
     const dim = s + 6, canvas = document.createElement("canvas");
     canvas.width = canvas.height = Math.max(1, Math.round(dim * DPR));
     const c = canvas.getContext("2d");
@@ -1465,6 +1486,7 @@ function drawShapeDirect(ctx, kind, it, s, x, y, headingDeg, famous=false){
   ctx.restore();
 }
 function renderMarkers(force=false){
+  if(gesturing){ overlayDrawDeferred = true; return; } /* dati nuovi a fine gesto: niente clearRect a meta pan/pinch */
   if(deferOverlayDraw()){ clearTimeout(renderTimer); renderTimer = null; renderQueued = false; return; }
   if(force){
     /* Disegno immediato e sincrono: contatore e sagome coerenti subito,
@@ -1567,8 +1589,8 @@ function renderVisibleFlightsList(force=false){
   }).join("");
 }
 
-function drawVehicles(light=false){
-  if(zooming) return; /* build v: niente ridisegno confuso durante pinch/zoom */
+function drawVehicles(light=false, forceGesture=false){
+  if(gesturing && !forceGesture){ overlayDrawDeferred = true; return; }
   if(deferOverlayDraw()) return;
   const drawStart = performance.now();
   lastDrawAt = drawStart;
@@ -1647,7 +1669,7 @@ function drawVehicles(light=false){
         ctx.strokeStyle = FAMOUS_HALO; ctx.lineWidth = 2; ctx.stroke();
       }
       const sp = vehicleSprite(kind, it.category, it.t, s, heading, !!famous);
-      if(sp) ctx.drawImage(sp.canvas, x-sp.dim/2, y-sp.dim/2, sp.dim, sp.dim);
+      if(sp){ const dim=s+6; ctx.drawImage(sp.canvas, x-dim/2, y-dim/2, dim, dim); }
       else drawShapeDirect(ctx, kind, it, s, x, y, heading, !!famous);
       drawnItems.push({x, y, layerX:x-padX, layerY:y-padY, item:it, kind});
       drawn++;
@@ -1674,8 +1696,10 @@ function drawVehicles(light=false){
   }
   const dur = performance.now() - drawStart;
   drawEmaMs = drawEmaMs ? drawEmaMs*0.7 + dur*0.3 : dur;
-  if(drawEmaMs > 26) capFactor = Math.max(0.35, capFactor*0.8);
-  else if(drawEmaMs < 11) capFactor = Math.min(1, capFactor*1.15);
+  if(!gesturing){ /* cap stabile durante il gesto: niente veicoli che spariscono in pan */
+    if(drawEmaMs > 30) capFactor = Math.max(0.35, capFactor*0.9);
+    else if(drawEmaMs < 10) capFactor = Math.min(1, capFactor*1.05);
+  }
   if(!light) renderDiagnostics();
 }
 map.on("click", e=>{
@@ -2060,7 +2084,8 @@ function drawWeatherCover(ctx, comp, dx, dy, dw, dh, size){
   if(dx>0 && dy+dh<size.y) ctx.drawImage(comp, 0,H-1,1,1, 0,dy+dh, dx,size.y-(dy+dh));
   if(dx+dw<size.x && dy+dh<size.y) ctx.drawImage(comp, W-1,H-1,1,1, dx+dw,dy+dh, size.x-(dx+dw),size.y-(dy+dh));
 }
-function drawWeather(){
+function drawWeather(forceGesture=false){
+  if(gesturing && !forceGesture){ overlayDrawDeferred = true; return; }
   if(deferOverlayDraw()) return;
   sizeOverlays(); anchorOverlay(weatherOverlay);
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
@@ -3234,20 +3259,26 @@ map.on("movestart zoomstart", ()=>{ gesturing = true; clearTimeout(gestureEndTim
   mapMoveDepth++; lastMapMoveAt = Date.now(); armGestureSafety(); });
 let gestureDrawQueued = false;
 map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
-  if(zooming) return; /* build v: durante pinch/zoom niente ridisegni */
   if(gestureDrawQueued) return; gestureDrawQueued = true;
   requestAnimationFrame(()=>{ gestureDrawQueued = false;
-    if(zooming) return;
-    drawVehicles(true); drawWeather(); });
+    const v = followOverlayTransform(vehicleOverlay);
+    followOverlayTransform(weatherOverlay);
+    /* Pan oltre il margine pre-disegnato: un solo ri-ancoraggio con
+       ridisegno (campione geografico stabile), poi si continua in
+       transform. In pinch mai: la scala copre tutto il gesto. */
+    const {size} = overlayGeometry(vehicleOverlay);
+    if(!zooming && (Math.abs(v.dx) > size.x*vehicleOverlay.pad*0.85 || Math.abs(v.dy) > size.y*vehicleOverlay.pad*0.85)){
+      drawVehicles(true, true); drawWeather(true);
+    }
+  });
 });
 map.on("zoomstart", ()=>{ zooming = true;
-  /* Build v (video Matteo): zoom+movimento insieme = sagome enormi/
-     duplicate ed etichette doppie. Durante lo zoom animato sagome,
-     meteo ed etichette svaniscono dolcemente e tornano nitidi a fine
-     gesto; la linea giorno/notte vettoriale resta e scala con la
-     geografia come le tile. */
-  vehicleOverlay.canvas.style.opacity = "0";
-  weatherOverlay.canvas.style.opacity = "0";
+  /* Build e: niente piu fade out/in dei veicoli (era lo sfarfallio
+     segnalato da Matteo). Veicoli e meteo restano visibili e seguono
+     la geografia in transform; solo le etichette si nascondono per
+     non sdoppiarsi durante lo zoom animato. */
+  vehicleOverlay.canvas.style.opacity = "1";
+  weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   map.getPane("labelsPane").style.opacity = "0";
 });
 let moveEndQueued = false;
@@ -3271,9 +3302,9 @@ map.on("moveend zoomend", e=>{
     const run = ()=>{ moveEndQueued = false;
       if(overlayGestureActive()){ overlayDrawDeferred = true; return; }
       overlayDrawDeferred = false;
-      renderMarkers(true);
-      requestAnimationFrame(()=>{ if(!overlayGestureActive()){ drawWeather(); drawDayNight(); } });
-      setTimeout(()=>{ if(!overlayGestureActive()){ drawWeather(); drawDayNight(); } }, 350);
+      drawVehicles(false, true); /* fine gesto: ridisegno nitido, contatore ancora congelato */
+      requestAnimationFrame(()=>{ if(!overlayGestureActive()){ drawWeather(true); drawDayNight(); } });
+      setTimeout(()=>{ if(!overlayGestureActive()){ drawWeather(true); drawDayNight(); } }, 350);
     };
     requestAnimationFrame(run); setTimeout(()=>{ if(moveEndQueued) run(); }, 120);
   }
