@@ -1,5 +1,11 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231g — veicoli nascosti durante lo zoom
+
+- Su richiesta di Matteo: durante pinch/zoom gli aerei (e gli altri veicoli) scompaiono un attimo con dissolvenza breve (0,14 s) e ricompaiono appena molla, già ridisegnati alla dimensione corretta del nuovo zoom. Niente effetto ingrandimento delle forme.
+- In pan i veicoli restano visibili e seguono la mappa con sola traslazione, come prima. Nessun ridisegno veicoli a ogni frame del pinch: meno lavoro per il telefono durante lo zoom.
+- Con animazioni disattivate o prefers-reduced-motion la dissolvenza è istantanea, comportamento invariato.
+
 ## Build 20261231f — forme costanti durante lo zoom (ritorno a prima di e)
 
 - Su richiesta di Matteo, annullata la scala CSS del canvas veicoli introdotta in e: zoommando la mappa si ingrandisce ma le forme restano come sono, non si ingrandiscono con la mappa.

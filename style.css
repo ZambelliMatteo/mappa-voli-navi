@@ -127,6 +127,7 @@ button:active{opacity:.75}
 [hidden]{display:none!important}
 
 .overlay-canvas{position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;will-change:transform}
+.vehicle-canvas{transition:opacity .14s ease} /* build g: dissolvenza breve veicoli in zoom */
 .leaflet-labels-pane{transition:opacity .14s ease}
 .weather-legend{min-width:230px}
 .legend-row{display:flex;align-items:center;gap:7px;margin:3px 0;white-space:nowrap}

@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231f";
+const BUILD = "20261231g";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -118,7 +118,7 @@ function makeOverlay(zIndex){
      corrente: allineamento con tile/etichette per costruzione,
      niente ancoraggi pane/copie mondo che slittano. */
   const canvas = document.createElement("canvas");
-  canvas.className = "overlay-canvas";
+  canvas.className = zIndex === 460 ? "overlay-canvas vehicle-canvas" : "overlay-canvas";
   canvas.style.zIndex = zIndex;
   map.getContainer().appendChild(canvas);
   return {canvas, ctx:canvas.getContext("2d")};
@@ -180,13 +180,12 @@ function anchorOverlay(o){
   o.canvas.style.transform = `translate(${-padX}px,${-padY}px)`;
   o.anchored = true;
 }
-/* Build f (ritorno a prima di e, su richiesta Matteo): il canvas
-   veicoli NON viene mai scalato col pinch, altrimenti anche le forme
-   si ingrandiscono con la mappa. In pan segue la geografia con sola
-   traslazione; in zoom le sagome vengono ridisegnate a ogni frame
-   (coalescenza rAF) proiettate sulla vista corrente, con dimensione
-   e cap congelati a inizio gesto: le forme restano come sono mentre
-   la mappa si ingrandisce. Solo il meteo, che e' geografia, scala. */
+/* Build g (richiesta Matteo): durante pinch/zoom i veicoli
+   scompaiono un attimo (dissolvenza breve) e ricompaiono quando
+   molla, gia ridisegnati alla dimensione del nuovo zoom: niente
+   effetto ingrandimento delle forme e niente ridisegno a ogni
+   frame del pinch. In pan restano visibili e seguono la geografia
+   con sola traslazione. Solo il meteo, che e' geografia, scala. */
 function followOverlayTransform(o, allowScale=true){
   if(!o.anchorCenter) return {dx:0, dy:0, scale:1};
   const {size, padX, padY} = overlayGeometry(o);
@@ -1432,7 +1431,7 @@ function distributedSample(items, cap, sampleBounds){
   return out;
 }
 let renderQueued = false, lastDrawAt = 0, renderTimer = null;
-let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: sagome ridisegnate a misura congelata */
+let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: veicoli nascosti fino a fine zoom (build g) */
 let gestureShapeSize = null, gestureCap = null; /* build f: forme costanti durante il pinch */
 /* Sprite precalcolati per tipo/colore/dimensione/prua quantizzata (10°):
    disegnare un aereo = 1 drawImage invece di ~20 operazioni path/fill/
@@ -3268,13 +3267,10 @@ map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
   requestAnimationFrame(()=>{ gestureDrawQueued = false;
     followOverlayTransform(weatherOverlay);
     if(zooming){
-      /* Build f: niente scala canvas veicoli. Ridisegno leggero a
-         ogni frame sulla proiezione corrente, sagome a dimensione
-         congelata (gestureShapeSize): la mappa si ingrandisce, le
-         forme no. Niente fade: opacita sempre 1, campione stabile
-         per hash/celle geografiche, dati nuovi rinviati. */
-      vehicleOverlay.canvas.style.opacity = "1";
-      drawVehicles(true, true);
+      /* Build g: veicoli nascosti per tutto lo zoom, nessun
+         ridisegno a meta pinch. Ricompaiono a zoomend, ridisegnati
+         alla dimensione corretta del nuovo livello. */
+      vehicleOverlay.canvas.style.opacity = "0";
       return;
     }
     const v = followOverlayTransform(vehicleOverlay, false);
@@ -3289,10 +3285,9 @@ map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
 });
 map.on("zoomstart", ()=>{ zooming = true;
   if(gestureShapeSize === null){ gestureShapeSize = shapeSize(); gestureCap = drawCap(); }
-  /* Build f: niente fade e niente scala delle forme. Le sagome
-     vengono ridisegnate a ogni frame a dimensione congelata; solo
-     le etichette si nascondono per non sdoppiarsi in zoom animato. */
-  vehicleOverlay.canvas.style.opacity = "1";
+  /* Build g: veicoli nascosti con dissolvenza breve durante lo
+     zoom (anche etichette nascoste per non sdoppiarsi). */
+  vehicleOverlay.canvas.style.opacity = "0";
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   map.getPane("labelsPane").style.opacity = "0";
 });
@@ -3300,7 +3295,11 @@ let moveEndQueued = false;
 map.on("moveend zoomend", e=>{
   if(e.type === "zoomend"){ zooming = false;
     gestureShapeSize = null; gestureCap = null; /* fine pinch: misura del nuovo zoom */
-    map.getPane("labelsPane").style.opacity = "1"; }
+    map.getPane("labelsPane").style.opacity = "1";
+    /* Build g: ridisegna subito alla dimensione del nuovo zoom e
+       fai ricomparire i veicoli appena Matteo molla. */
+    drawVehicles(false, true);
+    vehicleOverlay.canvas.style.opacity = "1"; }
   mapMoveDepth = Math.max(0, mapMoveDepth-1); lastMapMoveAt = Date.now();
   syncLabels();
   if(!zooming){
