@@ -34,7 +34,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261231i">
+  <link rel="stylesheet" href="style.css?v=20261231j">
 </head>
 <body>
   <main id="app">
@@ -100,6 +100,11 @@
       <button id="modeShips" type="button" aria-pressed="false"><svg class="ic ic-mode" aria-hidden="true"><use href="#i-ship"></use></svg>Navi</button>
       <button id="modeSats" type="button" aria-pressed="false"><svg class="ic ic-mode" aria-hidden="true"><use href="#i-satellite"></use></svg>Satelliti</button>
     </nav>
+    <div class="map-style-switch glass" role="group" aria-label="Stile mappa">
+      <button type="button" data-map-style="nero" aria-pressed="true" title="Mappa nera" aria-label="Stile mappa nero"><span class="style-swatch sw-nero" aria-hidden="true"></span><span>Nero</span></button>
+      <button type="button" data-map-style="terreno" aria-pressed="false" title="Terreno verde con montagne e pianure" aria-label="Stile mappa terreno verde"><span class="style-swatch sw-terreno" aria-hidden="true"></span><span>Verde</span></button>
+      <button type="button" data-map-style="satellite" aria-pressed="false" title="Mappa satellite" aria-label="Stile mappa satellite"><span class="style-swatch sw-satellite" aria-hidden="true"></span><span>Sat.</span></button>
+    </div>
     <div class="quick-actions">
       <button id="playlistsBtn" class="icon-btn glass" type="button" title="Playlist preferiti" aria-label="Playlist preferiti"><svg class="ic" aria-hidden="true"><use href="#i-list"></use></svg></button>
       <button id="shareViewBtn" class="icon-btn glass" type="button" title="Condividi questa vista" aria-label="Condividi questa vista"><svg class="ic" aria-hidden="true"><use href="#i-share"></use></svg></button>
@@ -164,7 +169,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261231i · cono direzione e modalita navigatore</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261231j · 3 stili mappa: Nero, Terreno verde, Satellite</p>
       </div>
     </section>
 
@@ -316,6 +321,6 @@
     <div id="followBar" class="follow-bar glass" hidden><span class="follow-dot" aria-hidden="true"></span><span id="followText">Inseguo…</span><button id="followStop" type="button">Stop</button></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261231i"></script>
+  <script defer src="app.js?v=20261231j"></script>
 </body>
 </html>

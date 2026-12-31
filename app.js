@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231i";
+const BUILD = "20261231j";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -80,17 +80,45 @@ const tileOpts = {
   updateWhenIdle:false, updateWhenZooming:true,
   attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB/Flightradar24 · Navi Open Waters/facha.dev/Digitraffic/Kystverket/EuRIS/Hormuz Monitor · Meteo Open-Meteo'
 };
-L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
-/* Etichette/confini SOPRA il meteo (build n): prima stavano nel pane tile
-   (200) sotto l'overlay meteo (350) e Temp. le sbiadiva fino a renderle
-   illeggibili (screenshot Matteo). Ora pane dedicato 430: sopra meteo,
-   sotto sagome mezzi (460). Tile Esri Reference verificate 200 CORS *. */
+/* Build j: 3 stili mappa scelti a destra nella riga Voli/Navi/Satelliti.
+   Nero = Esri Dark Gray (quella di prima, tutta nera); Terreno =
+   Esri World Topo: pianure verdi, montagne e rilievi disegnati;
+   Satellite = Esri World Imagery foto dall'alto. Tile verificate
+   dal vivo 2026-12-31: 200 CORS * tutte. Scelta ricordata. */
 map.createPane("labelsPane"); map.getPane("labelsPane").style.zIndex = 430;
 map.getPane("labelsPane").style.pointerEvents = "none";
-const labelsLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-  {...tileOpts, pane:"labelsPane", opacity:1, attribution:"", updateWhenZooming:false, updateWhenIdle:true});
-function syncLabels(){ if(!map.hasLayer(labelsLayer)) labelsLayer.addTo(map); } /* etichette sempre visibili, anche a vista mondo (build p) */
-syncLabels();
+const MAP_STYLES = {
+  nero:{base:"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        labels:"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"},
+  terreno:{base:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+        labels:null}, /* etichette gia nella base topo, niente doppie */
+  satellite:{base:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        labels:"https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Reference_Overlay/MapServer/tile/{z}/{y}/{x}"}
+};
+let mapStyle = "nero";
+try{ const sv=localStorage.getItem("waradar-map-style"); if(MAP_STYLES[sv]) mapStyle=sv; }catch(e){}
+let baseLayer=null, labelsLayer=null;
+function applyMapStyle(style, save=true){
+  if(!MAP_STYLES[style]) style="nero";
+  mapStyle=style;
+  if(baseLayer) map.removeLayer(baseLayer);
+  if(labelsLayer) map.removeLayer(labelsLayer);
+  baseLayer=L.tileLayer(MAP_STYLES[style].base, tileOpts).addTo(map);
+  /* Etichette/confini SOPRA il meteo (build n), sotto sagome (460):
+     pane 430. Terreno le ha gia nella base. */
+  labelsLayer = MAP_STYLES[style].labels
+    ? L.tileLayer(MAP_STYLES[style].labels,
+        {...tileOpts, pane:"labelsPane", opacity:1, attribution:"", updateWhenZooming:false, updateWhenIdle:true}).addTo(map)
+    : null;
+  document.querySelectorAll("[data-map-style]").forEach(b=>
+    b.setAttribute("aria-pressed", String(b.dataset.mapStyle===style)));
+  document.documentElement.dataset.mapStyle=style;
+  if(save){ try{ localStorage.setItem("waradar-map-style", style); }catch(e){} }
+}
+function syncLabels(){ if(labelsLayer && !map.hasLayer(labelsLayer)) labelsLayer.addTo(map); }
+applyMapStyle(mapStyle, false);
+document.querySelectorAll("[data-map-style]").forEach(b=>
+  b.addEventListener("click", ()=>applyMapStyle(b.dataset.mapStyle)));
 map.zoomControl.setPosition("topright");
 
 /* Pannelli canvas propri: meteo a zone sotto, sagome mezzi sopra.

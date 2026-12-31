@@ -1,5 +1,12 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231j — 3 stili mappa (2026-12-31)
+
+- Selettore stile mappa compatto a destra, nella stessa riga di Voli/Navi/Satelliti: **Nero** (Esri Dark Gray, quella di prima tutta nera), **Verde** (Esri World Topo: pianure verdi, montagne e rilievi disegnati), **Sat.** (Esri World Imagery, foto satellite con etichette e confini sopra).
+- Tile verificate dal vivo 2026-12-31: tutte 200 con CORS *. Scelta ricordata in localStorage (`waradar-map-style`).
+- Veicoli, meteo e velo giorno/notte restano sopra ogni stile; etichette leggibili sopra il meteo (il Terreno le ha già nella base, niente doppie).
+- Playlist/condividi spostati in colonna a destra sotto il selettore; su telefono 360–430 px modalità e stili stanno nella stessa riga senza sovrapporsi (icone modalità nascoste su telefono, testi restano).
+
 ## Build 20261231g — veicoli nascosti durante lo zoom
 
 - Su richiesta di Matteo: durante pinch/zoom gli aerei (e gli altri veicoli) scompaiono un attimo con dissolvenza breve (0,14 s) e ricompaiono appena molla, già ridisegnati alla dimensione corretta del nuovo zoom. Niente effetto ingrandimento delle forme.

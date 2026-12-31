@@ -521,3 +521,30 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #map{transition:transform .3s linear}
 body.nav-mode .leaflet-control-zoom{display:none}
 .icon-btn.active{background:#2f8cff;color:#fff}
+
+/* ---------- Build 20261231j: 3 stili mappa a destra nella riga modalita ----------
+   Selettore compatto stessa riga di Voli/Navi/Satelliti, a destra.
+   Playlist/condividi spostati sotto in colonna a destra, pannelli
+   ristretti a destra su telefono per non finirci sotto. */
+.map-style-switch{position:absolute;z-index:1000;right:10px;
+  top:calc(var(--topbar-h) + 18px + env(safe-area-inset-top));
+  border-radius:999px;display:flex;padding:4px;gap:2px}
+.map-style-switch button{border:0;background:transparent;border-radius:999px;
+  padding:4px 7px 3px;display:flex;flex-direction:column;align-items:center;gap:2px;
+  font-size:9.5px;font-weight:800;color:var(--muted);cursor:pointer;line-height:1}
+.map-style-switch button[aria-pressed="true"]{background:var(--accent);color:#17202c}
+.style-swatch{width:22px;height:14px;border-radius:5px;border:1px solid rgba(255,255,255,.35)}
+.sw-nero{background:linear-gradient(135deg,#05070c,#1c2733)}
+.sw-terreno{background:linear-gradient(160deg,#7fb069 0 45%,#3e7c4f 45% 70%,#8a6d3b 70%)}
+.sw-satellite{background:linear-gradient(160deg,#1d4e89 0 40%,#4a7c59 40% 75%,#b8a888 75%)}
+.quick-actions{top:calc(var(--topbar-h) + 72px + env(safe-area-inset-top));
+  flex-direction:column}
+@media(max-width:430px){
+  .map-style-switch{right:8px;top:calc(var(--topbar-h) + 16px + env(safe-area-inset-top))}
+  .map-style-switch button{padding:4px 5px 3px}
+  .mode-switch button{padding:8px 8px;font-size:13px}
+  .mode-switch .ic-mode{display:none}
+  .quick-actions{top:calc(var(--topbar-h) + 68px + env(safe-area-inset-top));right:8px}
+  .panel,.settings-panel{right:56px}
+}
+@media(min-width:760px){.map-style-switch{right:18px}}
