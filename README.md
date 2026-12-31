@@ -1,3 +1,11 @@
+## Build 20261231m — cono direzione telefono ben visibile (2026-12-31)
+
+- Cono direzione molto piu grande e contrastato (120 px, bordo chiaro, sopra veicoli/etichette): il cono blu mostra dove punta il telefono.
+- Permesso bussola iOS richiesto direttamente nel tocco del pulsante posizione (niente attese prima della richiesta, che potevano far perdere il gesto utente).
+- Stati chiari: bussola autorizzata/attiva, negata, senza dati o non supportata, con il percorso Impostazioni iPhone > Safari > Movimento e orientamento.
+- Fallback GPS rafforzato: direzione da rotta GPS anche a bassa velocita o ricavata dallo spostamento tra due posizioni.
+- Correzione rotazione schermo in landscape; senza direzione il cono resta tenue invece di sparire del tutto.
+
 ## Build 20261231l — fusi orari (2026-12-31)
 
 - Toggle **Fusi orari** nella barra meteo in basso, scelta ricordata.

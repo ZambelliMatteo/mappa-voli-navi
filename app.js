@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231l";
+const BUILD = "20261231m";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -3545,17 +3545,34 @@ $("#search").addEventListener("keydown",e=>{ if(e.key==="Enter") search(); });
    centra e segue in modalita navigatore (mappa ruotata direzione su),
    secondo tocco spegne e raddrizza. Trascinare la mappa spegne il segui. */
 let userHeading = null, compassHeading = null, followMe = false, navBearing = 0, lastNavApply = 0;
+let compassState = "idle", compassWatchTimer = null, lastUserPos = null;
 function smoothHeading(prev, next){
   if(prev===null || !isFinite(next)) return ((next%360)+360)%360;
   let d = ((next - prev + 540) % 360) - 180;
   return ((prev + d*0.35) % 360 + 360) % 360;
 }
+function screenAngle(){
+  const a = (screen.orientation && typeof screen.orientation.angle==="number") ? screen.orientation.angle
+    : (typeof window.orientation==="number" ? window.orientation : 0);
+  return ((a%360)+360)%360;
+}
+function compassHeadingFromEvent(e){
+  let h = null;
+  if(typeof e.webkitCompassHeading==="number" && e.webkitCompassHeading>=0) h = e.webkitCompassHeading;
+  else if(typeof e.alpha==="number" && (e.absolute || /iPhone|iPad|iPod/.test(navigator.userAgent||""))) h = 360 - e.alpha;
+  if(h===null || !isFinite(h)) return null;
+  /* In landscape la bussola va corretta con la rotazione schermo. */
+  return ((h + screenAngle())%360+360)%360;
+}
 function applyHeading(){
   const h = compassHeading!==null ? compassHeading : userHeading;
   const el = userMarker && userMarker.getElement && userMarker.getElement();
-  const cone = el && el.querySelector(".user-cone");
-  if(cone) cone.style.transform = h===null ? "scale(0)" :
-    `translate(-50%,-100%) rotate(${followMe ? 0 : h}deg)`;
+  const cone = el && el.querySelector(".user-heading");
+  if(cone){
+    cone.classList.toggle("no-heading", h===null);
+    cone.style.transform = h===null ? "rotate(0deg)" :
+      `rotate(${followMe ? 0 : h}deg)`;
+  }
   if(followMe && h!==null){
     const now = Date.now();
     let d = Math.abs(((h - navBearing + 540) % 360) - 180);
@@ -3574,27 +3591,64 @@ function setFollowMe(on){
   if(!on){ map.getContainer().style.transform = ""; navBearing = 0; }
   else if(userLatLng) map.panTo(userLatLng, {animate:true});
   applyHeading();
-  if(on) setStatus("Modalita navigatore: ti seguo, direzione in alto. Trascina la mappa per uscire");
+  if(on) setStatus(compassHeading!==null
+    ? "Modalita navigatore: cono blu = dove punta il telefono"
+    : "Modalita navigatore: in attesa bussola, cono blu appena arriva la direzione");
 }
-async function enableCompass(){
+function enableCompass(){
+  /* Chiamata DIRETTA nel tocco: su iOS requestPermission richiede il
+     gesto utente; niente await prima di invocarla. */
+  let perm = null;
   try{
     if(typeof DeviceOrientationEvent!=="undefined" &&
        typeof DeviceOrientationEvent.requestPermission==="function"){
-      const r = await DeviceOrientationEvent.requestPermission();
-      if(r!=="granted"){ setStatus("Bussola non autorizzata: uso la direzione di movimento GPS"); return; }
+      perm = DeviceOrientationEvent.requestPermission();
     }
-  }catch(e){ return; }
-  if(enableCompass._on) return; enableCompass._on = true;
-  window.addEventListener("deviceorientationabsolute", onOrientation, true);
-  window.addEventListener("deviceorientation", onOrientation, true);
+  }catch(e){ perm = Promise.reject(e); }
+  const start = ()=>{
+    if(!enableCompass._on){
+      enableCompass._on = true;
+      window.addEventListener("deviceorientationabsolute", onOrientation, true);
+      window.addEventListener("deviceorientation", onOrientation, true);
+    }
+    compassState = "waiting";
+    clearTimeout(compassWatchTimer);
+    compassWatchTimer = setTimeout(()=>{
+      if(compassHeading===null && compassState==="waiting"){
+        compassState = "nodata";
+        setStatus("Bussola senza dati: muoviti e uso la direzione GPS; se resta ferma, controlla Impostazioni iPhone > Safari > Movimento e orientamento");
+      }
+    }, 3000);
+  };
+  if(perm){
+    return perm.then(r=>{
+      if(r==="granted"){ start(); setStatus("Bussola autorizzata: gira il telefono, il cono blu mostra dove punta"); return true; }
+      compassState = "denied";
+      setStatus("Bussola negata: il cono usa la direzione GPS quando ti muovi. Per la bussola: Impostazioni iPhone > Safari > Movimento e orientamento");
+      return false;
+    }).catch(()=>{
+      compassState = "error";
+      setStatus("Bussola non disponibile qui: il cono usa la direzione GPS quando ti muovi");
+      return false;
+    });
+  }
+  if(typeof DeviceOrientationEvent==="undefined"){
+    compassState = "unsupported";
+    setStatus("Bussola non supportata: il cono usa la direzione GPS quando ti muovi");
+    return Promise.resolve(false);
+  }
+  start();
+  return Promise.resolve(true);
 }
 function onOrientation(e){
-  let h = null;
-  if(typeof e.webkitCompassHeading==="number" && e.webkitCompassHeading>=0) h = e.webkitCompassHeading;
-  else if(e.absolute && typeof e.alpha==="number") h = 360 - e.alpha;
+  const h = compassHeadingFromEvent(e);
   if(h===null) return;
+  const first = compassHeading===null;
   compassHeading = smoothHeading(compassHeading, h);
+  compassState = "active";
+  clearTimeout(compassWatchTimer);
   applyHeading();
+  if(first) setStatus("Bussola attiva: il cono blu mostra dove punta il telefono");
 }
 map.on("dragstart", ()=>{ if(followMe) setFollowMe(false); });
 
@@ -3605,11 +3659,17 @@ function locate(center=false){
   locateWatch = navigator.geolocation.watchPosition(pos=>{
     userLatLng=[pos.coords.latitude,pos.coords.longitude];
     if(!userMarker){
-      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon user-icon",html:'<div class="user-cone"></div><div class="user-dot"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).addTo(map);
+      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon user-icon",html:'<div class="user-heading no-heading"><svg viewBox="0 0 120 120" aria-hidden="true"><path class="user-cone-fill" d="M60 60 L34 6 Q60 -4 86 6 Z"/><path class="user-cone-edge" d="M60 60 L34 6 Q60 -4 86 6 Z"/></svg></div><div class="user-dot"></div>',iconSize:[120,120],iconAnchor:[60,60]}),zIndexOffset:2000,interactive:false}).addTo(map);
       userCircle=L.circle(userLatLng,{renderer:canvasRenderer,radius:pos.coords.accuracy||0,color:"#2f8cff",weight:1,fillOpacity:.08}).addTo(map);
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
     if(typeof pos.coords.heading==="number" && pos.coords.heading>=0 &&
-       (pos.coords.speed||0) > 1) userHeading = smoothHeading(userHeading, pos.coords.heading);
+       (pos.coords.speed||0) > 0.5) userHeading = smoothHeading(userHeading, pos.coords.heading);
+    else if(lastUserPos){
+      const dy=(userLatLng[0]-lastUserPos[0])*111320;
+      const dx=(userLatLng[1]-lastUserPos[1])*111320*Math.cos(userLatLng[0]*Math.PI/180);
+      if(Math.hypot(dx,dy)>6) userHeading = smoothHeading(userHeading, (Math.atan2(dx,dy)*180/Math.PI+360)%360);
+    }
+    lastUserPos = userLatLng.slice();
     applyHeading();
     if(center){ map.setView(userLatLng,Math.max(map.getZoom(),9)); center=false; }
     else if(followMe) map.panTo(userLatLng, {animate:true, duration:0.5});
@@ -3621,9 +3681,9 @@ function locate(center=false){
   },err=>setStatus("Posizione non disponibile: controlla il permesso"),
   {enableHighAccuracy:true,maximumAge:5000,timeout:15000});
 }
-$("#locateBtn").onclick=async()=>{
+$("#locateBtn").onclick=()=>{
   if(followMe){ setFollowMe(false); return; }
-  await enableCompass(); /* permesso bussola iOS: serve il tocco */
+  enableCompass(); /* permesso bussola iOS: invocato nel gesto, senza await */
   if(userLatLng){ map.setView(userLatLng,Math.max(map.getZoom(),13)); setFollowMe(true); }
   else { locate(true); setFollowMe(true); }
 };
