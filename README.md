@@ -1,5 +1,13 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231c — elicotteri riconosciuti in tutto il mondo
+
+- Causa: lista tipi elicottero corta (mancavano AW139=A139, AW169=A169, AW189=A189, H125=AS50, H130=EC30, Bell 429/505, MD902 e molti altri) e categoria militare/privata prima di elicottero: foto elicottero ma sagoma/categoria aereo.
+- Designatori ICAO globali Leonardo/Agusta, Airbus/Eurocopter, Bell, Sikorsky, MD, Robinson, Mil/Kamov, HAL, cinesi e militari; emettitore ADS-B A7 e descrizione; elicottero ha priorità su militare/linea/privato in categoria, sagoma e filtro.
+- Tipo mancante da alcune fonti: verifica hexdb per hex all'apertura scheda e riclassificazione se elicottero. Cache mezzi vecchia riclassificata.
+- Limite: se nessuna fonte dichiara tipo/emettitore e hexdb non lo conosce, resta categoria dedotta; foto planespotters per registrazione può essere di un mezzo precedente con stessa registrazione.
+
+
 WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Water (navi), **A** = Air (aerei), **V** = Void (il vuoto, satelliti). Rinominato da WARadar il 2026-12-30; le chiavi localStorage `waradar-*` restano invariate per non perdere impostazioni e playlist salvate. L'URL resta https://zambellimatteo.github.io/mappa-voli-navi/ perché la repository GitHub si chiama ancora `mappa-voli-navi`: rinominarla cambierebbe l'URL e va deciso a parte.
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
