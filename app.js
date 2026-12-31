@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231h";
+const BUILD = "20261231i";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -3434,7 +3434,66 @@ async function search(){
 $("#searchBtn").onclick=search;
 $("#search").addEventListener("keydown",e=>{ if(e.key==="Enter") search(); });
 
-/* ---------- Posizione utente (watch solo quando serve) ---------- */
+/* ---------- Posizione utente: punto + cono direzione (build i) ----------
+   Come Dov'e/Mappe: punto blu con cono che mostra dove stai guardando.
+   Direzione da bussola (DeviceOrientation, su iOS permesso al tocco)
+   o, in movimento, dalla rotta GPS. Pulsante posizione: primo tocco
+   centra e segue in modalita navigatore (mappa ruotata direzione su),
+   secondo tocco spegne e raddrizza. Trascinare la mappa spegne il segui. */
+let userHeading = null, compassHeading = null, followMe = false, navBearing = 0, lastNavApply = 0;
+function smoothHeading(prev, next){
+  if(prev===null || !isFinite(next)) return ((next%360)+360)%360;
+  let d = ((next - prev + 540) % 360) - 180;
+  return ((prev + d*0.35) % 360 + 360) % 360;
+}
+function applyHeading(){
+  const h = compassHeading!==null ? compassHeading : userHeading;
+  const el = userMarker && userMarker.getElement && userMarker.getElement();
+  const cone = el && el.querySelector(".user-cone");
+  if(cone) cone.style.transform = h===null ? "scale(0)" :
+    `translate(-50%,-100%) rotate(${followMe ? 0 : h}deg)`;
+  if(followMe && h!==null){
+    const now = Date.now();
+    let d = Math.abs(((h - navBearing + 540) % 360) - 180);
+    if(d > 2 && now - lastNavApply > 250){
+      navBearing = h; lastNavApply = now;
+      map.getContainer().style.transform = `rotate(${-h}deg) scale(1.45)`;
+    }
+  }
+}
+function setFollowMe(on){
+  followMe = on;
+  const btn = $("#locateBtn");
+  btn.classList.toggle("active", on);
+  btn.title = on ? "Segui posizione attivo: tocca per spegnere" : "Centra e segui la mia posizione";
+  document.body.classList.toggle("nav-mode", on);
+  if(!on){ map.getContainer().style.transform = ""; navBearing = 0; }
+  else if(userLatLng) map.panTo(userLatLng, {animate:true});
+  applyHeading();
+  if(on) setStatus("Modalita navigatore: ti seguo, direzione in alto. Trascina la mappa per uscire");
+}
+async function enableCompass(){
+  try{
+    if(typeof DeviceOrientationEvent!=="undefined" &&
+       typeof DeviceOrientationEvent.requestPermission==="function"){
+      const r = await DeviceOrientationEvent.requestPermission();
+      if(r!=="granted"){ setStatus("Bussola non autorizzata: uso la direzione di movimento GPS"); return; }
+    }
+  }catch(e){ return; }
+  if(enableCompass._on) return; enableCompass._on = true;
+  window.addEventListener("deviceorientationabsolute", onOrientation, true);
+  window.addEventListener("deviceorientation", onOrientation, true);
+}
+function onOrientation(e){
+  let h = null;
+  if(typeof e.webkitCompassHeading==="number" && e.webkitCompassHeading>=0) h = e.webkitCompassHeading;
+  else if(e.absolute && typeof e.alpha==="number") h = 360 - e.alpha;
+  if(h===null) return;
+  compassHeading = smoothHeading(compassHeading, h);
+  applyHeading();
+}
+map.on("dragstart", ()=>{ if(followMe) setFollowMe(false); });
+
 function locate(center=false){
   if(!navigator.geolocation){ setStatus("Geolocalizzazione non supportata"); return; }
   if(locateWatch!==null && !center) return;
@@ -3442,19 +3501,28 @@ function locate(center=false){
   locateWatch = navigator.geolocation.watchPosition(pos=>{
     userLatLng=[pos.coords.latitude,pos.coords.longitude];
     if(!userMarker){
-      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon",html:'<div class="user-dot"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).addTo(map);
+      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon user-icon",html:'<div class="user-cone"></div><div class="user-dot"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).addTo(map);
       userCircle=L.circle(userLatLng,{renderer:canvasRenderer,radius:pos.coords.accuracy||0,color:"#2f8cff",weight:1,fillOpacity:.08}).addTo(map);
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
+    if(typeof pos.coords.heading==="number" && pos.coords.heading>=0 &&
+       (pos.coords.speed||0) > 1) userHeading = smoothHeading(userHeading, pos.coords.heading);
+    applyHeading();
     if(center){ map.setView(userLatLng,Math.max(map.getZoom(),9)); center=false; }
+    else if(followMe) map.panTo(userLatLng, {animate:true, duration:0.5});
     if(visibleFlightsOnly) renderVisibleFlightsList(true);
     /* Build h: alla prima posizione GPS ricarica subito attorno a te
        (prima il primo giro partiva senza posizione e il mezzo sopra
        la testa arrivava solo al refresh successivo, 18-60 s dopo). */
     if(!locate._firstFix){ locate._firstFix = true; if(mode==="voli") scheduleRefresh(100); }
   },err=>setStatus("Posizione non disponibile: controlla il permesso"),
-  {enableHighAccuracy:false,maximumAge:30000,timeout:15000});
+  {enableHighAccuracy:true,maximumAge:5000,timeout:15000});
 }
-$("#locateBtn").onclick=()=>{ if(userLatLng) map.setView(userLatLng,Math.max(map.getZoom(),9)); else locate(true); };
+$("#locateBtn").onclick=async()=>{
+  if(followMe){ setFollowMe(false); return; }
+  await enableCompass(); /* permesso bussola iOS: serve il tocco */
+  if(userLatLng){ map.setView(userLatLng,Math.max(map.getZoom(),13)); setFollowMe(true); }
+  else { locate(true); setFollowMe(true); }
+};
 locate(false);
 
 

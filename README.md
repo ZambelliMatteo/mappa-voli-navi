@@ -676,3 +676,19 @@ aerei entro 80 km e sotto 3.000 m e ai piu vicini; riga di stato che
 dichiara categorie nascoste dai Filtri e distanza dell'aereo mostrato
 piu vicino (o che nessuno entro 25 km risulta nelle fonti). I filtri
 utente non vengono mai azzerati in automatico.
+
+## Build 20261231i — cono direzione e modalità navigatore (2026-12-31)
+
+- Punto posizione con **cono di direzione** come Dov'è/Mappe: mostra
+  dove stai guardando in quel momento.
+- Direzione dalla **bussola** del telefono (DeviceOrientation; su iPhone
+  il permesso viene chiesto al tocco del pulsante posizione) oppure, in
+  movimento, dalla **rotta GPS** come ripiego.
+- Pulsante posizione: primo tocco centra, zoom vicino e attiva la
+  **modalità navigatore** — la mappa ti segue mentre ti sposti, ruotata
+  con la tua direzione in alto e cono sempre in su. Secondo tocco o
+  trascinamento della mappa: si spegne e la mappa si raddrizza.
+- Limiti: bussola del browser meno precisa di Mappe e sensibile a
+  interferenze; senza permesso bussola il cono segue solo la direzione
+  di movimento GPS (da fermo può non comparire). In modalità navigatore
+  anche le etichette ruotano con la mappa.

@@ -1,16 +1,16 @@
-/* WAVRadar service worker — build 20261231h
+/* WAVRadar service worker — build 20261231i
    Scopo: installabilita PWA (Android WebAPK: i link del dominio possono
    aprirsi nell'app installata) + riserva offline della sola interfaccia.
    Regole: network-first sempre; cache solo app shell same-origin;
    dati live, tile e API cross-origin NON vengono mai cachati ne serviti
    vecchi. */
 "use strict";
-const CACHE = "wavradar-shell-20261231h";
+const CACHE = "wavradar-shell-20261231i";
 const SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261231h",
-  "./app.js?v=20261231h",
+  "./style.css?v=20261231i",
+  "./app.js?v=20261231i",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
