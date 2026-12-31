@@ -1,5 +1,12 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231f — forme costanti durante lo zoom (ritorno a prima di e)
+
+- Su richiesta di Matteo, annullata la scala CSS del canvas veicoli introdotta in e: zoommando la mappa si ingrandisce ma le forme restano come sono, non si ingrandiscono con la mappa.
+- Durante il pinch le sagome vengono ridisegnate a ogni frame (coalescenza rAF) sulla proiezione corrente, con dimensione e cap congelati a inizio gesto; a fine zoom la misura si adegua al nuovo livello. In pan il canvas segue con sola traslazione, senza scala.
+- Riduzione sfarfallio mantenuta senza scalare le forme: niente fade out/in, opacità sempre 1, campione stabile per hash e celle geografiche, refresh dati rinviato a fine gesto, cache sprite con sfratto parziale.
+- Solo il meteo continua a scalare col gesto, perché è geografia. Categoria Elicotteri militari rossa (build d) invariata.
+
 ## Build 20261231e — niente sfarfallio veicoli in zoom/pan
 
 - Rimossa la dissolvenza dei veicoli durante il pinch (fade out/in era lo sfarfallio segnalato): veicoli e meteo restano visibili per tutto il gesto.

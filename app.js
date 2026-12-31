@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231e";
+const BUILD = "20261231f";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -180,19 +180,23 @@ function anchorOverlay(o){
   o.canvas.style.transform = `translate(${-padX}px,${-padY}px)`;
   o.anchored = true;
 }
-/* Build e anti-sfarfallio: durante pan/pinch i canvas NON vengono
-   ridisegnati ne dissolti. Gli stessi pixel seguono la geografia con
-   una transform CSS (traslazione pan, scala pinch attorno al punto
-   ancorato): zero clearRect, zero fade, zero campione che cambia.
-   Ridisegno nitido solo a fine gesto o se il pan supera il margine. */
-function followOverlayTransform(o){
+/* Build f (ritorno a prima di e, su richiesta Matteo): il canvas
+   veicoli NON viene mai scalato col pinch, altrimenti anche le forme
+   si ingrandiscono con la mappa. In pan segue la geografia con sola
+   traslazione; in zoom le sagome vengono ridisegnate a ogni frame
+   (coalescenza rAF) proiettate sulla vista corrente, con dimensione
+   e cap congelati a inizio gesto: le forme restano come sono mentre
+   la mappa si ingrandisce. Solo il meteo, che e' geografia, scala. */
+function followOverlayTransform(o, allowScale=true){
   if(!o.anchorCenter) return {dx:0, dy:0, scale:1};
   const {size, padX, padY} = overlayGeometry(o);
   const pt = map.latLngToContainerPoint(o.anchorCenter);
-  const scale = Math.pow(2, map.getZoom() - o.anchorZoom);
+  const scale = allowScale ? Math.pow(2, map.getZoom() - o.anchorZoom) : 1;
   const tx = pt.x - scale*(padX + size.x/2);
   const ty = pt.y - scale*(padY + size.y/2);
-  o.canvas.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
+  o.canvas.style.transform = scale === 1
+    ? `translate(${tx}px,${ty}px)`
+    : `translate(${tx}px,${ty}px) scale(${scale})`;
   return {dx: pt.x - size.x/2, dy: pt.y - size.y/2, scale};
 }
 sizeOverlays();
@@ -1428,7 +1432,8 @@ function distributedSample(items, cap, sampleBounds){
   return out;
 }
 let renderQueued = false, lastDrawAt = 0, renderTimer = null;
-let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: overlay nascosto solo durante zoom vero */
+let gesturing = false, zooming = false; /* gesturing: contatore stabile; zooming: sagome ridisegnate a misura congelata */
+let gestureShapeSize = null, gestureCap = null; /* build f: forme costanti durante il pinch */
 /* Sprite precalcolati per tipo/colore/dimensione/prua quantizzata (10°):
    disegnare un aereo = 1 drawImage invece di ~20 operazioni path/fill/
    stroke con save/translate/rotate. Generati pigri e riusati; la cache
@@ -1620,8 +1625,8 @@ function drawVehicles(light=false, forceGesture=false){
     const mercY0 = lat => { const sn = Math.sin(clamp(lat,-85,85)*Math.PI/180);
       return (0.5 - Math.log((1+sn)/(1-sn)) / (4*Math.PI)) * ws0; };
     const cyMerc0 = mercY0(center0.lat);
-    const s = Math.max(6, shapeSize() || 12);
-    const cap = Math.max(300, drawCap() || 300); /* cap minimo garantito */
+    const s = Math.max(6, (zooming && gestureShapeSize) || shapeSize() || 12);
+    const cap = Math.max(300, (zooming && gestureCap) || drawCap() || 300); /* cap minimo garantito, congelato in pinch */
     diag.draw.cap = cap;
     diag.draw.canvasW = vehicleOverlay.canvas.width;
     diag.draw.canvasH = vehicleOverlay.canvas.height;
@@ -3249,7 +3254,7 @@ function armGestureSafety(){
        gesto (slittamento video), ma un moveend perso non deve lasciare
        contatore e canvas congelati. */
     if(Date.now()-lastMapMoveAt < 900){ armGestureSafety(); return; }
-    mapMoveDepth = 0; gesturing = false; zooming = false;
+    mapMoveDepth = 0; gesturing = false; zooming = false; gestureShapeSize = null; gestureCap = null;
     vehicleOverlay.canvas.style.opacity = "1"; weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
     map.getPane("labelsPane").style.opacity = "1";
     forceNextCount = true; renderMarkers(true); drawWeather();
@@ -3261,22 +3266,32 @@ let gestureDrawQueued = false;
 map.on("move zoom", ()=>{ lastMapMoveAt = Date.now();
   if(gestureDrawQueued) return; gestureDrawQueued = true;
   requestAnimationFrame(()=>{ gestureDrawQueued = false;
-    const v = followOverlayTransform(vehicleOverlay);
     followOverlayTransform(weatherOverlay);
+    if(zooming){
+      /* Build f: niente scala canvas veicoli. Ridisegno leggero a
+         ogni frame sulla proiezione corrente, sagome a dimensione
+         congelata (gestureShapeSize): la mappa si ingrandisce, le
+         forme no. Niente fade: opacita sempre 1, campione stabile
+         per hash/celle geografiche, dati nuovi rinviati. */
+      vehicleOverlay.canvas.style.opacity = "1";
+      drawVehicles(true, true);
+      return;
+    }
+    const v = followOverlayTransform(vehicleOverlay, false);
     /* Pan oltre il margine pre-disegnato: un solo ri-ancoraggio con
        ridisegno (campione geografico stabile), poi si continua in
-       transform. In pinch mai: la scala copre tutto il gesto. */
+       sola traslazione. */
     const {size} = overlayGeometry(vehicleOverlay);
-    if(!zooming && (Math.abs(v.dx) > size.x*vehicleOverlay.pad*0.85 || Math.abs(v.dy) > size.y*vehicleOverlay.pad*0.85)){
+    if(Math.abs(v.dx) > size.x*vehicleOverlay.pad*0.85 || Math.abs(v.dy) > size.y*vehicleOverlay.pad*0.85){
       drawVehicles(true, true); drawWeather(true);
     }
   });
 });
 map.on("zoomstart", ()=>{ zooming = true;
-  /* Build e: niente piu fade out/in dei veicoli (era lo sfarfallio
-     segnalato da Matteo). Veicoli e meteo restano visibili e seguono
-     la geografia in transform; solo le etichette si nascondono per
-     non sdoppiarsi durante lo zoom animato. */
+  if(gestureShapeSize === null){ gestureShapeSize = shapeSize(); gestureCap = drawCap(); }
+  /* Build f: niente fade e niente scala delle forme. Le sagome
+     vengono ridisegnate a ogni frame a dimensione congelata; solo
+     le etichette si nascondono per non sdoppiarsi in zoom animato. */
   vehicleOverlay.canvas.style.opacity = "1";
   weatherOverlay.canvas.style.opacity = String(settings.weatherOpacity);
   map.getPane("labelsPane").style.opacity = "0";
@@ -3284,6 +3299,7 @@ map.on("zoomstart", ()=>{ zooming = true;
 let moveEndQueued = false;
 map.on("moveend zoomend", e=>{
   if(e.type === "zoomend"){ zooming = false;
+    gestureShapeSize = null; gestureCap = null; /* fine pinch: misura del nuovo zoom */
     map.getPane("labelsPane").style.opacity = "1"; }
   mapMoveDepth = Math.max(0, mapMoveDepth-1); lastMapMoveAt = Date.now();
   syncLabels();
