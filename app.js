@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261230v";
+const BUILD = "20261231a";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -105,6 +105,12 @@ map.getPane("weatherPane").style.pointerEvents = "none";
 map.getPane("vehiclePane").style.pointerEvents = "none";
 const routeLayer = L.layerGroup().addTo(map);
 const trailLayer = L.layerGroup().addTo(map);
+/* Build w: percorso del mezzo INSEGUITO su layer separati dalla
+   selezione. Chiudere la scheda o selezionare un altro mezzo pulisce
+   solo routeLayer/trailLayer; questi restano finche dura l'inseguimento
+   e si rimuovono solo con Stop o cambiando mezzo inseguito. */
+const followRouteLayer = L.layerGroup().addTo(map);
+const followTrailLayer = L.layerGroup().addTo(map);
 
 function makeOverlay(zIndex){
   /* Build u: canvas fissi al CONTAINER, non al pane Leaflet. Vengono
@@ -533,7 +539,20 @@ const hubs = [
   [6.5,3.4],[-1.3,36.8],[-33.9,18.4],[9,38.7],[14.7,-17.4],[5.3,-4],[15.6,32.5],
   [43.2,76.9],[41.3,69.2],[35.7,51.4],[24.9,67],[10.8,106.7],[20.9,105.8],
   [-31.95,115.85],[-17.7,168.3],[-15.8,-47.9],[-8,-34.9],[-3.7,-38.5],[9,-79.5],
-  [64.8,-147.7],[59.9,30.3],[44.8,20.4],[64.15,-21.94],[35.9,14.4]
+  [64.8,-147.7],[59.9,30.3],[44.8,20.4],[64.15,-21.94],[35.9,14.4],
+  /* Completezza build 20261231a: regioni deboli ulteriori. */
+  [18.5,-66.1],[25.8,-80.2],[13.2,-59.6],[9.9,-84.2],[14.6,-90.5],[21.5,-86.9],
+  [-17.8,31],[-15.4,28.3],[-12.8,13.2],[0.4,9.4],[4.1,9.7],[7.9,-1.2],[8.6,-13.2],
+  [11.6,43.1],[2,45.3],[-4.3,15.3],[-6.8,39.3],[-19,47.5],[-25.9,32.6],[-18.9,47.5],
+  [33.3,44.4],[35.2,33.4],[36.2,37.1],[39.9,32.9],[44.4,26.1],[47,28.8],[50.4,30.5],
+  [53.9,27.6],[56.8,60.6],[55,82.9],[62,129.7],[43.1,131.9],[48.5,135.1],[52.3,104.3],
+  [38.9,68.8],[37.9,58.4],[42.9,74.6],[40.2,44.5],[41.7,44.8],[40.4,49.9],
+  [23.8,90.4],[16.9,96.2],[11.6,104.9],[3.1,101.7],[-8.7,115.2],[-5.1,119.4],
+  [-2.5,140.7],[-9.4,147.2],[-18.1,178.4],[-13.8,-171.8],[-21.2,-175.2],[1.4,173],
+  [-41.3,174.8],[-45.9,170.5],[-42.9,147.3],[-35.3,149.1],[-23.8,133.9],[-12.5,130.8],
+  [-20.2,57.5],[-4.6,55.5],[6.9,79.9],[8.1,77.6],[15.5,73.8],[22.7,88.4],[26.2,50.6],
+  [29.2,47.9],[23.6,58.4],[15.5,32.5],[32.9,13.2],[36.8,10.2],[33.9,-6.9],[28.1,-15.4],
+  [70.2,22.5],[69.7,18.9],[65.6,22.1],[63.4,10.4],[61.2,-45.4],[58.7,-94.2],[55.3,-131.6]
 ];
 /* Centri sudamericani GARANTITI: interrogati per primi a ogni refresh
    (se dentro l'area visibile). Verificato dal vivo 2026-12-29 via
@@ -547,7 +566,7 @@ const guaranteedCenters = [[-23,-46],[-22.9,-43.2],[-34,-58],[-33.4,-70.7],[-12,
 function queryCenters(){
   const z = map.getZoom(), b = viewBounds(0.1), c = map.getCenter();
   if(z >= 8) return [[c.lat, c.lng]];
-  const cap = z<=2 ? 56 : z===3 ? 40 : z===4 ? 28 : z===5 ? 16 : z===6 ? 8 : 3;
+  const cap = z<=2 ? 72 : z===3 ? 48 : z===4 ? 36 : z===5 ? 20 : z===6 ? 10 : 4;
   const south=clamp(b.getSouth(),-72,80), north=clamp(b.getNorth(),-72,80);
   const west=clamp(b.getWest(),-180,180), east=clamp(b.getEast(),-180,180);
   const hDeg = Math.max(north-south, 2), wDeg = Math.max(east-west, 2);
@@ -597,7 +616,22 @@ const ports = [
   [14.7,-17.4],[5.3,-4],[-4.05,39.67],[-6.8,39.28],[-25.97,32.57],[-29.87,31.05],
   [24.8,67],[13.1,80.3],[22.5,88.3],[-6.1,106.88],[20.86,106.68],[35.1,129.04],[22.6,120.3],[43.1,131.9],
   [-27.38,153.17],[-33,-71.6],[-2.28,-79.9],[10.4,-75.5],[9,-79.5],[17.98,-76.8],[23.1,-82.4],
-  [61.2,-149.9],[21.3,-157.85],[64.15,-21.94],[60.39,5.32],[69.65,18.96],[68.97,33.07]
+  [61.2,-149.9],[21.3,-157.85],[64.15,-21.94],[60.39,5.32],[69.65,18.96],[68.97,33.07],
+  /* Completezza build 20261231a: più porti/regioni. */
+  [18.47,-66.1],[25.77,-80.18],[29.3,-94.8],[30.4,-81.6],[32.08,-81.1],[39.27,-76.58],
+  [43.65,-70.25],[45.5,-73.55],[46.8,-71.2],[44.65,-63.57],[47.56,-52.71],[49.28,-123.12],
+  [48.42,-123.37],[53.54,-113.5],[58.3,-134.4],[57.05,-135.33],[19.9,-155.07],[13.44,144.65],
+  [-17.8,177.44],[-18.14,178.44],[-21.14,-175.2],[-13.83,-171.75],[-9.48,147.15],[-2.55,140.7],
+  [-41.28,174.78],[-45.87,170.5],[-43.6,172.7],[-42.88,147.33],[-35.05,138.5],[-32.05,115.75],
+  [-20.16,57.5],[-4.62,55.45],[-12.8,13.23],[0.39,9.45],[4.05,9.68],[7.94,-1.2],[6.35,2.42],
+  [8.48,-13.23],[11.59,43.15],[2.03,45.34],[-4.32,15.31],[-18.15,49.4],[-26.2,32.9],
+  [33.9,35.5],[36.2,36.16],[41.25,36.33],[44.62,33.53],[46.48,30.72],[43.65,39.72],[42.27,42.7],
+  [40.37,49.89],[38.05,46.3],[27.18,56.27],[25.12,55.35],[24.48,54.37],[26.2,50.61],[29.38,47.99],
+  [23.61,58.57],[15.63,32.53],[32.9,13.19],[36.8,10.18],[35.7,-5.8],[28.14,-15.42],[14.4,-17.45],
+  [23.8,90.4],[16.77,96.17],[11.55,104.92],[3.03,101.39],[-8.74,115.21],[-5.13,119.4],
+  [1.29,103.85],[5.98,116.08],[7.07,125.61],[10.32,123.9],[16.05,108.22],[20.86,106.68],
+  [22.54,114.06],[24.48,118.08],[29.87,121.55],[34.65,135.43],[35.65,139.77],[43.12,141.35],
+  [37.45,126.6],[35.1,129.04],[39.1,117.72],[31.23,121.49],[22.3,114.16],[21.5,39.17]
 ];
 const cargoPrefixes = new Set(["FDX","UPS","GTI","CLX","BOX","ABW","MPH","NCA","CKS","KAL","CAL","EVA","UAE","QTR","THY","SIA","CPA","AHK","DHK","BCS","TAY","LCO","MSR","ICL","AZG","SRR","ABX","ATN","WGN","KFS","PAC","MNB","TUP","VDA","ADB"]);
 const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","SAM","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
@@ -781,7 +815,7 @@ async function loadFlights(signal){
     /* AvioADSB: solo da vicino (raggio anonimo max 100 nm), throttle
        12 s, in parallelo senza bloccare: aggiunge chi manca alle altre. */
     const avio = routes.find(r=>r.quota);
-    if(avio && z>=6 && Date.now()-avioLastAt > 12000 && sourceReady(avio.label)){
+    if(avio && z>=5 && Date.now()-avioLastAt > 12000 && sourceReady(avio.label)){
       avioLastAt = Date.now();
       fetchJson(avio.url(lat,lon), 7000, null, 60000).then(data=>{
         sourceOk(avio.label); merge(data, avio.label);
@@ -821,12 +855,12 @@ async function loadFlights(signal){
   const jobs = centers.slice(1).map(([lat,lon], idx) => async () => {
     const hit = cachedData(lat,lon);
     if(hit){ ok++; loadedKeys.add(lat.toFixed(1)+","+lon.toFixed(1)); merge(hit.data, hit.label); return; }
-    if(networkOk >= 13) return;
+    if(networkOk >= 18) return;
     const pool = routes.filter(r=>!r.quota);
     const ordered = pool.map((_,k)=>pool[(idx+k)%pool.length]);
     for(const route of ordered){
       if(!sourceReady(route.label)) continue;
-      if(networkOk >= 13) return;
+      if(networkOk >= 18) return;
       try{
         const data = await fetchJson(route.url(lat,lon), 7000, signal, 180000);
         sourceOk(route.label); ok++; networkOk++;
@@ -836,9 +870,9 @@ async function loadFlights(signal){
       }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed(route.label, e); }
     }
   });
-  await inBatches(jobs, 3, signal);
+  await inBatches(jobs, 4, signal);
   /* Dati recenti noti restano visibili se una query salta un giro. */
-  const cutoff = Date.now() - 12*60*1000;
+  const cutoff = Date.now() - 20*60*1000;
   for(const [id,a] of flights) if(a.seenAt > cutoff && !found.has(id)) found.set(id, a);
   if(found.size || ok) flights = found;
   persistFlights();
@@ -876,10 +910,10 @@ function startCoverageQueue(missing, radius, militaryIds){
         break;
       }catch(e){ sourceFailed(route.label, e); }
     }
-    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 4000);
+    if(gen === coverageGen && idx < missing.length) coverageTimer = setTimeout(step, 2500);
     else if(gen === coverageGen) setStatus(`Aggiornato · ${countInArea()} aerei in area · copertura completa`);
   };
-  coverageTimer = setTimeout(step, 4000);
+  coverageTimer = setTimeout(step, 2500);
 }
 /* Categorie navi (build g) dai codici tipo AIS: 30 pesca, 31/32 traino,
    33 draga, 34 immersioni, 35 militare, 36 vela, 37 diporto, 40 alta
@@ -941,9 +975,9 @@ async function loadShips(signal){
   const inside = ports.filter(p=>inView(p[0],p[1],b));
   const chosen=[];
   const minSep = z<=2 ? 1400000 : z<=3 ? 900000 : z<=4 ? 550000 : 300000;
-  for(const p of inside){ if(chosen.length>=10) break;
+  for(const p of inside){ if(chosen.length>=14) break;
     if(chosen.every(q=>map.distance(q,p)>minSep)) chosen.push(p); }
-  for(const p of inside){ if(chosen.length>=10) break; if(!chosen.includes(p)) chosen.push(p); }
+  for(const p of inside){ if(chosen.length>=14) break; if(!chosen.includes(p)) chosen.push(p); }
   let boxes;
   if(z>=6){
     /* Zoomati: tasselli sul viewport, ciascuno entro il limite fonte. */
@@ -982,7 +1016,7 @@ async function loadShips(signal){
      gira sempre a zoom largo come copertura parallela, così se Open
      Waters è in rate-limit le navi compaiono lo stesso. Cache 2 min. */
   if(sourceReady("facha")) shipSources.push((async ()=>{
-    const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,6));
+    const fachaPorts = (z>=6 ? [[c.lat,c.lng]] : chosen.slice(0,8));
     const jobs = fachaPorts.map(([lat,lon]) => async () => {
       try{
         const data=await fetchJson(`https://api.facha.dev/v1/ship/radius/${lat.toFixed(2)}/${lon.toFixed(2)}/30`,6000,signal,120000);
@@ -998,7 +1032,7 @@ async function loadShips(signal){
     });
     if(jobs.length) await inBatches(jobs, 3, signal);
   })());
-  if(z>=4 && b.intersects(L.latLngBounds([54,10],[66,31])) && sourceReady("digitraffic")) shipSources.push((async ()=>{
+  if(z>=3 && b.intersects(L.latLngBounds([54,10],[66,31])) && sourceReady("digitraffic")) shipSources.push((async ()=>{
     try{
       const [loc,meta]=await Promise.all([
         fetchJson("https://meri.digitraffic.fi/api/ais/v1/locations",11000,signal,120000),
@@ -1019,7 +1053,7 @@ async function loadShips(signal){
      Solo quando la Norvegia è in vista e da zoom 4, cache 5 min:
      il peso non deve gravare sulle altre viste. Geometria LineString
      (scia breve): posizione = ultimo punto. */
-  if(z>=4 && b.intersects(L.latLngBounds([57,3],[72,33])) && sourceReady("kystverket")) shipSources.push((async ()=>{
+  if(z>=3 && b.intersects(L.latLngBounds([57,3],[72,33])) && sourceReady("kystverket")) shipSources.push((async ()=>{
     try{
       const data=await fetchJson("https://kystdatahuset.kystverket.no/ws/api/ais/realtime/geojson",15000,signal,300000);
       ok++; sourceOk("kystverket");
@@ -1038,7 +1072,7 @@ async function loadShips(signal){
   await Promise.allSettled(shipSources);
   if(signal.aborted) throw new Error("abort");
   /* Dati recenti noti restano visibili se una fonte salta un giro. */
-  const cutoff = Date.now() - 30*60*1000;
+  const cutoff = Date.now() - 45*60*1000;
   for(const [id,s] of ships) if(s.seenAt > cutoff && !found.has(id)) found.set(id, s);
   if(found.size || ok) ships = found;
   return {ok,errors,count:found.size};
@@ -1061,7 +1095,7 @@ function drawCap(){
      capFactor si riduce da solo se il disegno supera ~26 ms (telefono
      lento / meteo attivo) e risale quando torna fluido. */
   const z=map.getZoom(), phone=window.innerWidth<760;
-  const caps = phone ? [800,800,1000,1300,1700,2300,3200] : [1600,1600,2000,2600,3400,4600,6500];
+  const caps = phone ? [950,950,1200,1500,1900,2600,3600] : [1900,1900,2400,3000,3800,5200,7500];
   return Math.round(caps[clamp(z-2,0,6)] * capFactor);
 }
 function drawFlightShape(ctx, cat, type, s, color){
@@ -1476,7 +1510,7 @@ function drawVehicles(light=false){
       drawnItems.push({x, y, layerX:x-padX, layerY:y-padY, item:it, kind});
       drawn++;
     }
-    if(!light){ try{ syncSelectedRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
+    if(!light){ try{ syncSelectedRoute(); syncFollowRoute(); }catch(e){ diag.draw.error = "rotta: "+String(e?.message||e).slice(0,80); }
     try{ followTick(); }catch(e){} }
     diag.draw.lastAt = Date.now(); diag.draw.drawn = drawn;
     if(exactCount > 0 && drawn === 0 && !diag.draw.spriteOff){
@@ -1751,13 +1785,58 @@ function syncFollowUI(){
     b.setAttribute("aria-pressed", String(on));
   });
 }
+function captureFollowRoute(){
+  if(!followTarget || followTarget.route) return;
+  if(followTarget.kind==="flight" && selectedRoute && selectedRoute.hex===String(followTarget.id).toLowerCase())
+    followTarget.route = {...selectedRoute};
+  else if(followTarget.kind==="ship" && selectedShipRoute && selectedShipRoute.mmsi===String(followTarget.id))
+    followTarget.route = {...selectedShipRoute};
+  else if(followTarget.kind==="sat")
+    followTarget.route = {norad:String(followTarget.id)};
+}
+function syncFollowRoute(force=false){
+  if(!followTarget) return;
+  captureFollowRoute(); /* rotta arrivata dopo aver premuto Insegui */
+  const it = followItem();
+  if(!it || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) return;
+  const r = followTarget.route;
+  if(followTarget.kind==="flight"){
+    if(!r) return;
+    if(!force && r.lat===it.lat && r.lon===it.lon) return;
+    r.lat=it.lat; r.lon=it.lon;
+    const best=r.candidates?chooseRoute(r.candidates,it):null;
+    if(best){ r.o=best.o; r.d=best.d; r.meta=best.meta; }
+    if(r.o && r.d) drawFlightRoute(r.o, r.d, it, followRouteLayer);
+    drawTrail("flight", followTarget.id, followTrailLayer);
+  }else if(followTarget.kind==="ship"){
+    if(!r?.port) return;
+    if(!force && r.lat===it.lat && r.lon===it.lon) return;
+    r.lat=it.lat; r.lon=it.lon;
+    if(angKm(it.lat,it.lon,r.port.lat,r.port.lon)<15){
+      followRouteLayer.clearLayers();
+      L.circleMarker([r.port.lat,r.port.lon],{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(followRouteLayer);
+    }else drawShipRoute(it, r.port, followRouteLayer);
+    drawTrail("ship", followTarget.id, followTrailLayer);
+  }else if(followTarget.kind==="sat"){
+    const now=Date.now();
+    if(force || now-(followTarget.orbitAt||0)>30000){
+      followTarget.orbitAt=now;
+      drawSatOrbit(it, followRouteLayer);
+    }
+  }
+}
 function stopFollow(reason){
   if(!followTarget) return;
-  followTarget = null; syncFollowUI();
+  followTarget = null;
+  followRouteLayer.clearLayers(); followTrailLayer.clearLayers();
+  syncFollowUI();
   if(reason) setStatus(reason);
 }
 function startFollow(kind, id, label){
-  followTarget = {kind, id:String(id), label};
+  followRouteLayer.clearLayers(); followTrailLayer.clearLayers();
+  followTarget = {kind, id:String(id), label, route:null, orbitAt:0};
+  captureFollowRoute();
+  syncFollowRoute(true);
   syncFollowUI();
   const it = followItem();
   if(it) map.panTo([it.lat, it.lon], {animate:true, duration:.7});
@@ -2370,8 +2449,8 @@ function routePlausibility(o,d,a){
   }
   return {level,reasons,crossKm,totalKm,t,distO,distD,ground};
 }
-function drawFlightRoute(o,d,a){
-  routeLayer.clearLayers();
+function drawFlightRoute(o,d,a,layer=routeLayer){
+  layer.clearLayers();
   const plaus=routePlausibility(o,d,a);
   /* Rotta incerta o implausibile: nessuna curva e nessun aeroporto
      mostrato (richiesta Matteo 2026-12-29): se non è corretta, non
@@ -2381,11 +2460,11 @@ function drawFlightRoute(o,d,a){
   const shift=360*Math.round((map.getCenter().lng-(o.longitude+d.longitude)/2)/360);
   const curve=routeCurve(o,d,a,shift);
   const base={renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.9};
-  if(curve.flown.length>=2) L.polyline(curve.flown, base).addTo(routeLayer);
+  if(curve.flown.length>=2) L.polyline(curve.flown, base).addTo(layer);
   if(curve.remaining.length>=2)
-    L.polyline(curve.remaining, {...base,dashArray:"6 7",opacity:.75}).addTo(routeLayer);
+    L.polyline(curve.remaining, {...base,dashArray:"6 7",opacity:.75}).addTo(layer);
   for(const p of [[o.latitude,curve.oLon],[d.latitude,curve.dLon]])
-    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(routeLayer);
+    L.circleMarker(p,{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(layer);
   return plaus;
 }
 /* Scrittura unica della scheda rotta secondo plausibilità. Solo le
@@ -2795,12 +2874,12 @@ function declaredEtaText(eta){
   if(diff < -12*3600000 || diff > 45*86400000) return "";
   return ` · ETA dichiarata <strong>${d.toLocaleDateString("it-IT",{day:"numeric",month:"short"})} ${d.toLocaleTimeString("it-IT",{hour:"2-digit",minute:"2-digit"})}</strong>`;
 }
-function drawShipRoute(s,port){
-  routeLayer.clearLayers();
+function drawShipRoute(s,port,layer=routeLayer){
+  layer.clearLayers();
   const shift=360*Math.round((map.getCenter().lng-(s.lon+port.lon)/2)/360);
   const pts=greatCirclePoints(s.lat,s.lon+shift,port.lat,port.lon+shift);
-  L.polyline(pts,{renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.85,dashArray:"6 7"}).addTo(routeLayer);
-  L.circleMarker([port.lat,port.lon+shift],{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(routeLayer);
+  L.polyline(pts,{renderer:canvasRenderer,color:settings.accent,weight:2.5,opacity:.85,dashArray:"6 7"}).addTo(layer);
+  L.circleMarker([port.lat,port.lon+shift],{renderer:canvasRenderer,radius:4,color:settings.accent,weight:2,fillColor:"#0b1526",fillOpacity:1,opacity:1}).addTo(layer);
 }
 function renderShipRoute(s){
   const el=$("#shipRouteInfo"); if(!el) return null;
@@ -3166,8 +3245,8 @@ function recordTrail(kind, id, lat, lon){
   pts.push({lat, lon, t:now});
   while(pts.length > 80 || (pts.length && now-pts[0].t > 45*60*1000)) pts.shift();
 }
-function drawTrail(kind, id){
-  trailLayer.clearLayers();
+function drawTrail(kind, id, layer=trailLayer){
+  layer.clearLayers();
   const pts = trailStore.get(kind+":"+id) || [];
   if(pts.length < 2) return;
   const color = kind==="ship" ? "#38d6e8" : settings.accent;
@@ -3176,7 +3255,7 @@ function drawTrail(kind, id){
     let dLon = pts[i].lon - pts[i-1].lon;
     if(Math.abs(dLon) > 180) continue; /* salto antimeridiano: non collegare */
     L.polyline([[pts[i-1].lat,pts[i-1].lon],[pts[i].lat,pts[i].lon]],
-      {renderer:canvasRenderer, color, weight:2.2, opacity:0.12+0.55*(i/pts.length)}).addTo(trailLayer);
+      {renderer:canvasRenderer, color, weight:2.2, opacity:0.12+0.55*(i/pts.length)}).addTo(layer);
   }
 }
 
@@ -3493,7 +3572,21 @@ const SAT_GROUPS = [
   {group:"iridium-NEXT", cat:"comunicazione"},
   {group:"intelsat", cat:"comunicazione"},
   {group:"spire", cat:"osservazione"},
-  {group:"science", cat:"osservazione"}
+  {group:"science", cat:"osservazione"},
+  /* Completezza build 20261231a, conteggi CelesTrak verificati
+     2026-12-31 via CSV: goes 6, resource 166, sarsat 87, argos 30,
+     planet 130, visual 156, cubesat 84, amateur 97, geo 548.
+     OneWeb 683 resta fuori dai gruppi sempre caricati per peso
+     propagazione telefono; Starlink resta campione dedicato. */
+  {group:"goes", cat:"meteo"},
+  {group:"resource", cat:"osservazione"},
+  {group:"sarsat", cat:"osservazione"},
+  {group:"argos", cat:"osservazione"},
+  {group:"planet", cat:"osservazione"},
+  {group:"visual", cat:"osservazione"},
+  {group:"cubesat", cat:"comunicazione"},
+  {group:"amateur", cat:"comunicazione"},
+  {group:"geo", cat:"comunicazione"}
 ];
 let satTimer = null, satLoaded = false, satLoading = null, issLive = null, issLiveAt = 0;
 const MU = 398600.4418, RE = 6378.137; /* km^3/s^2, raggio terrestre km */
@@ -3540,7 +3633,7 @@ function satHeading(el, date){
    telefono). Elementi del campione in cache localStorage 2 h
    (rispetta il ciclo di aggiornamento CelesTrak). Dichiarato in UI:
    non è tutta la costellazione. */
-const STARLINK_CAP_NEAR = 350, STARLINK_CAP_GLOBAL = 250;
+const STARLINK_CAP_NEAR = 500, STARLINK_CAP_GLOBAL = 350;
 let starlinkElements = null, starlinkLoadedAt = 0, starlinkLoading = null;
 let starlinkSampleRef = null, starlinkTotal = 0;
 function parseStarlinkCsv(text){
@@ -3665,7 +3758,7 @@ async function loadSatellites(){
   satLoading = (async ()=>{
     let groups = null;
     try{
-      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements-y")||"null");
+      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements-20261231a")||"null");
       if(cached && Date.now()-cached.t < 6*3600*1000) groups = cached.groups;
     }catch(e){}
     if(!groups){
@@ -3675,7 +3768,7 @@ async function loadSatellites(){
         if(Array.isArray(data) && data.length) groups[g.group] = data;
       }));
       if(!Object.keys(groups).length) groups = null;
-      else try{ localStorage.setItem("waradar-sat-elements-y", JSON.stringify({t:Date.now(), groups})); }catch(e){}
+      else try{ localStorage.setItem("waradar-sat-elements-20261231a", JSON.stringify({t:Date.now(), groups})); }catch(e){}
     }
     const keptStarlink=[...satellites.values()].filter(s=>s.category==="starlink");
     satellites.clear();
@@ -3707,7 +3800,7 @@ function updateSatPositions(){
     if(sat.category==="starlink" && !activeSats.has("starlink")) continue;
     const p = propagateSat(sat.el, now);
     sat.lat = p.lat; sat.lon = p.lon; sat.altKm = p.altKm; sat.velKmh = p.velKmh;
-    sat.periodMin = p.periodMin; sat.heading = satHeading(sat.el, now); sat.seenAt = Date.now();
+    sat.periodMin = p.periodMin; if(!sat._headingAt || Date.now()-sat._headingAt>15000){ sat.heading = satHeading(sat.el, now); sat._headingAt=Date.now(); } sat.seenAt = Date.now();
   }
   /* ISS: posizione live wheretheiss.at quando disponibile (verifica
      incrociata); se CelesTrak fosse caduto, ISS da sola resta visibile. */
@@ -3742,12 +3835,12 @@ function startSatellites(){
   }, 1000);
 }
 function stopSatellites(){ clearInterval(satTimer); satTimer = null; }
-function drawSatOrbit(sat){
-  routeLayer.clearLayers();
+function drawSatOrbit(sat, layer=routeLayer){
+  layer.clearLayers();
   if(!sat.el) return;
   const periodMs = sat.periodMin*60*1000, pts = [], now = Date.now();
   let prevLon = null, seg = [];
-  const flush = ()=>{ if(seg.length>1) L.polyline(seg,{renderer:canvasRenderer,color:satCats[sat.category].color,weight:2,opacity:.75,dashArray:"5 6"}).addTo(routeLayer); seg=[]; };
+  const flush = ()=>{ if(seg.length>1) L.polyline(seg,{renderer:canvasRenderer,color:satCats[sat.category].color,weight:2,opacity:.75,dashArray:"5 6"}).addTo(layer); seg=[]; };
   for(let i=0;i<=96;i++){
     const p = propagateSat(sat.el, new Date(now + periodMs*i/96));
     if(prevLon!==null && Math.abs(p.lon-prevLon) > 180) flush();
@@ -3758,7 +3851,7 @@ function drawSatOrbit(sat){
   const h = Math.max(sat.altKm||400, 1);
   const footprintKm = Math.acos(RE/(RE+h))*RE;
   L.circle([sat.lat, sat.lon], {renderer:canvasRenderer, radius:footprintKm*1000,
-    color:satCats[sat.category].color, weight:1, opacity:.5, fillOpacity:.05}).addTo(routeLayer);
+    color:satCats[sat.category].color, weight:1, opacity:.5, fillOpacity:.05}).addTo(layer);
 }
 function showSat(sat){
   const token=++detailToken;

@@ -4,6 +4,17 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261231a — percorso durante Insegui, scheda fissa
+
+Premendo "Insegui", percorso/rotta (e scia, o orbita per i satelliti)
+resta visibile per tutta la durata dell'inseguimento, anche chiudendo
+la scheda, aprendo altri pannelli, selezionando un altro mezzo o con
+gli aggiornamenti dati: è disegnato su layer separati dalla selezione
+e si rimuove solo con Stop o inseguendo un altro mezzo. Scheda mezzo
+fissa: niente scroll orizzontale, pulsanti Insegui/Playlist/Condividi
+in griglia a 3 colonne uguali che si restringono a 360-430px, testo a
+capo se serve.
+
 ## Build 20261230v — zoom pulito e notte liscia
 
 Dal video e dalla foto di Matteo: durante pinch+movimento le sagome
@@ -531,3 +542,33 @@ inseguimento si posizionano sotto in base alla misura reale, a
 riservato (niente salti) e testo accorciato.
 
 - Build 20261230u: canvas veicoli/meteo fissi al container e ridisegnati a ogni frame del gesto proiettando dal centro mappa corrente (allineamento per costruzione); worldCopyJump disattivato, tile noWrap, maxBounds una sola copia del mondo: niente etichette duplicate né veicoli offset rispetto alla geografia.
+
+
+## Completezza massima fonti gratuite (build 20261231a)
+
+Incluse anche le modifiche w: percorso/rotta visibile per tutto
+l'Insegui e scheda mezzo fissa senza scroll orizzontale.
+
+- **Aerei:** più centri hub in regioni deboli (Caraibi, Africa,
+  Siberia/Asia centrale, Pacifico/Oceania, Artico), tetto centri vista
+  mondiale 56→72, budget rete per refresh 13→18 centri, coda copertura
+  ogni 2,5 s, retention 20 minuti, AvioADSB da zoom 5. Unione
+  adsb.lol+adsb.fi sul centro prioritario invariata.
+- **Navi:** più porti/regioni nella lista box AIS, box scelti 10→14,
+  facha.dev 6→8 porti, Digitraffic/Kystverket da zoom 3, retention
+  45 minuti.
+- **Satelliti:** gruppi CelesTrak aggiunti goes, resource, sarsat,
+  argos, planet, visual, cubesat, amateur e geo (conteggi verificati
+  2026-12-31: circa 1.300 oggetti in più); campione Starlink
+  600→850 (500 vicini + 350 distribuiti) su circa 11.159 totali.
+  Prua dei satelliti ricalcolata ogni 15 s per fluidità telefono.
+- **Cap disegno** sagome leggermente alzati ma sempre adattivi: i dati
+  completi restano in memoria/area anche se a vista larga il disegno
+  campiona per non bloccare il telefono.
+
+Limiti che restano impossibili gratis: oceani e regioni remote senza
+ricevitori ADS-B volontari, AIS satellitare in pieno oceano a
+pagamento, catalogo satelliti letteralmente completo (decine di
+migliaia di oggetti inclusi detriti: OneWeb intero e Starlink intero
+restano fuori/campione per peso sul telefono), militari che bloccano
+il tracciamento.
