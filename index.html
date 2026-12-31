@@ -34,7 +34,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261231c">
+  <link rel="stylesheet" href="style.css?v=20261231d">
 </head>
 <body>
   <main id="app">
@@ -143,6 +143,7 @@
         <div id="shipFilters" class="chips"></div>
       </div>
       <p class="famous-legend" data-famous-legend><span class="famous-dot" aria-hidden="true"></span><strong>Personaggio famoso</strong>: sagoma oro con alone viola = aereo o nave associato a un personaggio pubblico secondo fonti pubbliche (lista curata, non completa; non significa che la persona sia a bordo).</p>
+      <p class="famous-legend" id="heliMilitaryLegend"><span class="dot" style="background:#ff2d2d;display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px" aria-hidden="true"></span><strong>Elicotteri militari</strong>: sagoma elicottero rossa = elicottero militare o delle forze dell'ordine; elicotteri civili e medici (es. SAMU) restano ciano in Elicotteri.</p>
       <p class="limits">
         Modalità esclusiva: vedi o solo voli, o solo navi, o solo satelliti (le altre fonti non vengono caricate). Satelliti: elementi orbitali CelesTrak propagati nel browser, ISS verificata anche con wheretheiss.at.
         Voli: unione adsb.lol + adsb.fi tramite proxy CORS pubblici, più AvioADSB diretto da vicino;
@@ -163,7 +164,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20261231c · elicotteri riconosciuti in tutto il mondo: categoria, sagoma e filtro coerenti con la foto</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20261231d · elicotteri militari in rosso con categoria propria; SAMU medico resta elicottero civile</p>
       </div>
     </section>
 
@@ -315,6 +316,6 @@
     <div id="followBar" class="follow-bar glass" hidden><span class="follow-dot" aria-hidden="true"></span><span id="followText">Inseguo…</span><button id="followStop" type="button">Stop</button></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20261231c"></script>
+  <script defer src="app.js?v=20261231d"></script>
 </body>
 </html>

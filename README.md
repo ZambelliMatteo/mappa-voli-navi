@@ -1,5 +1,12 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231d — categoria Elicotteri militari (sagoma rossa)
+
+- Nuova categoria/filtro **Elicotteri militari**: elicotteri militari e delle forze dell'ordine (es. AW169 VOLPE Guardia di Finanza, AW139 IAM Aeronautica) restano militari ma con sagoma elicottero **rossa** e categoria propria in scheda, distinta da Militari (aerei) e da Elicotteri civili ciano. Legenda in Filtri.
+- SAMU e soccorso medico civile non sono militari: prima il prefisso SAM li classificava Militari (SAMU38 EC45 medico francese); ora SAMU resta Elicotteri, SAM+numero resta Special Air Mission. Evidenze militari: feed militari, dbFlags, operatore, callsign noti (VOLPE/IAM/polizia/carabinieri/guardia di finanza...), registrazione militare italiana MMxxxxx.
+- Se il filtro Militari era nascosto, la nuova categoria nasce nascosta; altrimenti visibile. Cache vecchia riclassificata.
+- Limite: classificazione dedotta da callsign/operatore/tipo/feed; se nessuna fonte dichiara operatore o evidenza militare, un elicottero militare può restare in Elicotteri.
+
 ## Build 20261231c — elicotteri riconosciuti in tutto il mondo
 
 - Causa: lista tipi elicottero corta (mancavano AW139=A139, AW169=A169, AW189=A189, H125=AS50, H130=EC30, Bell 429/505, MD902 e molti altri) e categoria militare/privata prima di elicottero: foto elicottero ma sagoma/categoria aereo.
@@ -487,7 +494,7 @@ Nella scheda satellite, per stazioni e satelliti importanti già mappati a una v
 ## Build 20261230g — categorie per tipologia e personaggi famosi
 
 - **Categoria in scheda e filtri**: aerei Di linea / Cargo / Business-privati
-  jet / Privati leggeri / Elicotteri / Alianti-palloni / Droni / Militari /
+  jet / Privati leggeri / Elicotteri / Elicotteri militari / Alianti-palloni / Droni / Militari /
   Altri, dedotta da tipo ICAO, descrizione, operatore e categoria
   emettitore ADS-B; navi Passeggeri / Cargo / Petroliere / Rimorchiatori /
   Pesca / Diporto-yacht / Servizi-porto / Militari / Altre, dai codici

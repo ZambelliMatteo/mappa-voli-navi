@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231c";
+const BUILD = "20261231d";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -187,6 +187,7 @@ const flightCats = {
   business:{label:"Business/privati jet", color:"#f472b6"},
   privato:{label:"Privati leggeri", color:"#a3e635"},
   elicotteri:{label:"Elicotteri", color:"#38d6e8"},
+  elicotteri_militari:{label:"Elicotteri militari", color:"#ff2d2d"},
   alianti:{label:"Alianti/palloni", color:"#facc15"},
   droni:{label:"Droni", color:"#94a3b8"},
   militari:{label:"Militari", color:"#ff5c7a"},
@@ -272,6 +273,9 @@ function activeFromHidden(cats, hidden){
   return new Set(Object.keys(cats).filter(k=>!hid.has(k)));
 }
 const activeFlights = activeFromHidden(flightCats, hiddenFilters.voli);
+/* Nuova categoria (build d): se Militari era nascosta, anche gli
+   elicotteri militari nascono nascosti; altrimenti visibili. */
+if(hiddenFilters.voli.includes("militari") && !hiddenFilters.voli.includes("elicotteri_militari")) activeFlights.delete("elicotteri_militari");
 const activeShips = activeFromHidden(shipCats, hiddenFilters.navi);
 const activeSats = activeFromHidden(satCats, hiddenFilters.satelliti);
 /* Starlink (build m): spento di base, si scarica SOLO accendendo il
@@ -634,7 +638,7 @@ const ports = [
   [37.45,126.6],[35.1,129.04],[39.1,117.72],[31.23,121.49],[22.3,114.16],[21.5,39.17]
 ];
 const cargoPrefixes = new Set(["FDX","UPS","GTI","CLX","BOX","ABW","MPH","NCA","CKS","KAL","CAL","EVA","UAE","QTR","THY","SIA","CPA","AHK","DHK","BCS","TAY","LCO","MSR","ICL","AZG","SRR","ABX","ATN","WGN","KFS","PAC","MNB","TUP","VDA","ADB"]);
-const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","SAM","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
+const militaryPrefixes = new Set(["RCH","REACH","CNV","NAVY","ARMY","USAF","RAF","RRR","ASY","GAF","FAF","IAM","AME","PLF","HUAF","CEF","SVF","NOW","DAF","BAF","NAF","LAGR","QID","HERKY","DUKE","EVAC","PAT","AF1","AF2","VENUS","EXEC","SPAR","BOXER","JAKE","TOPCAT","NATO","MAGMA","CFC","RSD","TTF","SHF","UAF","PSAF"]);
 const militaryTypes = new Set(["C17","C130","C30J","A400","K35R","KC35","KC10","K35E","C5M","C5","E3CF","E3TF","E6","P8","P3","EP3","RC35","U2","RQ4","MQ9","F16","F15","F18","F35","F22","EUFI","TOR","RFAL","GRIP","A10","B52","B1","B2","T38","T6","H47","H60","H64","NH90","EH10","A109","AS32","C295","C27J","CN35","AT72","P180"]);
 /* Elicotteri: designatori ICAO globali (build 20261231c). Prima la
    lista era corta e mancavano i tipi comuni in Italia/Europa e nel
@@ -665,18 +669,36 @@ function isHelicopter(a){
   return emitter==="A7" || heliTypes.has(type)
     || /helicopter|rotorcraft|agusta|leonardo aw|airbus helicopter|eurocopter|bell (206|212|214|222|230|407|412|427|429|430|505|525)|sikorsky|robinson r(22|44|66)|md (500|520|600|902)|mil mi|kamov/i.test(desc);
 }
-function isMilitaryFlight(a, militaryIds){
+/* Militari e forze dell'ordine (build d): evidenze forti (feed
+   militari, dbFlags, operatore, callsign noti, registrazione militare
+   italiana MMxxxxx). SAMU e soccorso medico civile NON sono militari:
+   prima il prefisso SAM li classificava Militari (screenshot Matteo
+   SAMU38, EC45 medico francese). SAM+numero resta Special Air Mission. */
+const civilMedicalRe = /\bSAMU\d|air ambulance|ambulance|elisoccorso|hems|drf luftrettung|adac luftrettung|rega|soccorso alpino|medical helicopter|hospital helicopter/i;
+const militaryOperatorRe = /air force|aeronautica militare|marina militare|esercito|army|navy|marine corps|coast guard|guardia costiera|guardia di finanza|carabinieri|polizia|police|gendarmerie|bundespolizei|guardia civil|border patrol|customs|forze armate|ministero della difesa|defence|defense force/i;
+function isCivilMedicalFlight(a){
+  return civilMedicalRe.test(`${a?.flight||""} ${a?.ownOp||""} ${a?.desc||""}`)
+    && !militaryOperatorRe.test(a?.ownOp||"");
+}
+function isMilitaryFlight(a, militaryIds=new Set()){
   const flight=(a.flight||"").trim().toUpperCase(), type=(a.t||"").toUpperCase();
-  return militaryIds.has((a.hex||"").toLowerCase()) || militaryPrefixes.has(flight.slice(0,3)) || militaryTypes.has(type) || a.dbFlags===1;
+  const own=(a.ownOp||""), reg=String(a.r||"").trim().toUpperCase();
+  if(militaryIds.has((a.hex||"").toLowerCase()) || (a.dbFlags&1)===1) return true;
+  if(isCivilMedicalFlight(a)) return false;
+  if(militaryOperatorRe.test(own)) return true;
+  if(/^(VOLPE|IAM|POLIZIA|CARABINIERI|GDF|GUARDIA|FINANZA|VIGILI|SAM\d)/.test(flight)) return true;
+  if(/^MM\d{4,}$/.test(reg)) return true;
+  return militaryPrefixes.has(flight.slice(0,3)) || militaryTypes.has(type);
 }
 function classifyFlight(a, militaryIds){
   const flight=(a.flight||"").trim().toUpperCase(), prefix=flight.slice(0,3), type=(a.t||"").toUpperCase();
   const desc=(a.desc||""), own=(a.ownOp||""), emitter=(a.category||a.emitter||"").toUpperCase();
-  /* Elicottero PRIMA di militare/linea/privato, in tutto il mondo:
-     un AW139 militare o un Bell con registrazione privata deve
-     risultare Elicotteri in sagoma, categoria e filtro (Matteo
-     2026-12-31: foto elicottero ma segnato come aereo). */
-  if(isHelicopter(a)) return "elicotteri";
+  /* Elicottero PRIMA di linea/privato, in tutto il mondo (build c).
+     Build d (richiesta Matteo): elicottero militare/forze dell'ordine
+     resta militare ma con categoria propria "Elicotteri militari" e
+     sagoma elicottero ROSSA; elicottero civile/medico (SAMU) resta
+     Elicotteri ciano. */
+  if(isHelicopter(a)) return isMilitaryFlight(a, militaryIds) ? "elicotteri_militari" : "elicotteri";
   if(isMilitaryFlight(a, militaryIds)) return "militari";
   if(emitter==="B6" || droneTypes.has(type) || /\b(uav|drone|unmanned)\b/i.test(desc)) return "droni";
   if(emitter==="B1" || emitter==="B2" || gliderTypes.has(type) || /glider|sailplane|balloon/i.test(desc)) return "alianti";
@@ -688,7 +710,9 @@ function classifyFlight(a, militaryIds){
      || /^[A-Z]{1,2}-[A-Z]{3,4}$/.test(flight) || /^N\d/.test(flight)) return "privato";
   return "altri";
 }
-for(const a of flights.values()) if(isHelicopter(a)) a.category = "elicotteri"; /* cache vecchia riclassificata */
+for(const a of flights.values()) if(isHelicopter(a))
+  a.category = (isMilitaryFlight(a) || (a.category==="militari" && !isCivilMedicalFlight(a)))
+    ? "elicotteri_militari" : "elicotteri"; /* cache vecchia riclassificata */
 const corsProxy = (host, url) => `https://${host}/?${encodeURIComponent(url)}`;
 /* Rotte voli verificate dal vivo 2026-12-29 con Origin GitHub Pages:
    adsb.fi/adsb.lol diretti NON inviano header CORS (browser li blocca);
@@ -870,7 +894,8 @@ async function loadFlights(signal){
           for(const a of mil.ac||[]) if(a.hex) militaryIds.add(a.hex.toLowerCase());
           if(militaryIds.size){
             for(const a of flights.values())
-              if(militaryIds.has(a.hex.toLowerCase()) && !isHelicopter(a)) a.category = "militari";
+              if(militaryIds.has(a.hex.toLowerCase()))
+                a.category = isHelicopter(a) ? "elicotteri_militari" : "militari";
             renderMarkers();
             break;
           }
@@ -938,6 +963,7 @@ async function loadFlights(signal){
                 desc:"",ownOp:"",category:undefined};
               const prev=flights.get(hex);
               if(prev && Date.now()-prev.seenAt<15000 && !String(prev.source||"").includes("Flightradar24")) continue;
+              if(prev?.category==="elicotteri_militari" && isHelicopter(a) && !isCivilMedicalFlight(a)) a.dbFlags=1; /* FR24 senza operatore: conserva evidenza militare nota */
               flights.set(hex,{hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,
                 alt_baro:a.alt_baro,desc:"",ownOp:"",emitter:undefined,category:classifyFlight(a,militaryIds),
                 source:"Flightradar24",seenAt:Date.now(),_h:stableHash(hex)});
@@ -1213,7 +1239,7 @@ function drawFlightShape(ctx, cat, type, s, color){
   const u = s/2, detail = s >= 12; /* sotto i 12 px solo sagoma: leggibile e veloce */
   ctx.fillStyle = color; ctx.strokeStyle = "rgba(2,8,18,.85)"; ctx.lineWidth = 1.1;
   ctx.beginPath();
-  if(cat === "elicotteri" || heliTypes.has((type||"").toUpperCase())){ /* elicottero, anche militare */
+  if(cat === "elicotteri" || cat === "elicotteri_militari" || heliTypes.has((type||"").toUpperCase())){ /* elicottero; militari in rosso da categoria */
     ctx.ellipse(0,-u*.15,u*.34,u*.55,0,0,7); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0,u*.3); ctx.lineTo(u*.12,u); ctx.lineTo(-u*.12,u); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = color; ctx.lineWidth = 1.6;
@@ -1489,7 +1515,7 @@ function visibleReference(){
   if(userLatLng) return {lat:userLatLng[0], lon:userLatLng[1], gps:true};
   const c=map.getCenter(); return {lat:c.lat, lon:c.lng, gps:false};
 }
-const WINGSPAN_M = {linea:36, cargo:42, business:20, privato:11, elicotteri:13, alianti:16, droni:8, militari:20, altri:25};
+const WINGSPAN_M = {linea:36, cargo:42, business:20, privato:11, elicotteri:13, elicotteri_militari:13, alianti:16, droni:8, militari:20, altri:25};
 function visibleFlightMetrics(a, ref){
   if(!a || a.alt_baro==="ground" || !Number.isFinite(a.alt_baro)) return null;
   const altM = a.alt_baro*0.3048;
@@ -2733,10 +2759,10 @@ async function showFlight(a){
   bindDetailActions("flight",String(a.hex).toLowerCase(),name);
   drawTrail("flight",String(a.hex).toLowerCase());
   loadFlightPhoto(a.r, token); enrichFlightType(a, token);
-  if(a.category==="militari" || (a.category==="elicotteri" && isMilitaryFlight(a, new Set()))){
+  if(a.category==="militari" || a.category==="elicotteri_militari" || (a.category==="elicotteri" && isMilitaryFlight(a, new Set()))){
     /* Militari: niente errore e niente ricerca rotta (richiesta Matteo
        2026-12-29): è normale che origine/destinazione non siano note. */
-    $("#routeInfo").innerHTML=`<span class="route route-muted">Rotta non disponibile</span><br><small>Per gli aerei militari origine e destinazione non sono pubbliche: non è possibile sapere che rotta abbia.</small>`;
+    $("#routeInfo").innerHTML=`<span class="route route-muted">Rotta non disponibile</span><br><small>Per i mezzi militari origine e destinazione non sono pubbliche: non è possibile sapere che rotta abbia.</small>`;
     return;
   }
   if(!/^[A-Z]{3}[0-9]/.test(name)){
@@ -3403,10 +3429,11 @@ async function enrichFlightType(a, token){
   const cand={t:info.ICAOTypeCode||info.icaoTypeCode||"", desc:info.Type||info.type||"", emitter:"", category:""};
   if(!isHelicopter(cand)) return;
   const cur=flights.get(hex)||a;
-  cur.t=cand.t||cur.t; cur.desc=cur.desc||cand.desc; cur.category="elicotteri";
+  cur.t=cand.t||cur.t; cur.desc=cur.desc||cand.desc;
+  cur.category=isMilitaryFlight(cur) ? "elicotteri_militari" : "elicotteri";
   flights.set(hex,cur); renderMarkers();
   if(token===detailToken && selected?.id===a.hex){
-    const el=$("#flightCategory"); if(el) el.innerHTML=categoryLine(flightCats.elicotteri.label);
+    const el=$("#flightCategory"); if(el) el.innerHTML=categoryLine(flightCats[cur.category].label);
   }
 }
 const photoCache = new Map();
