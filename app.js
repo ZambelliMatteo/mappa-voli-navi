@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231a";
+const BUILD = "20261231b";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -78,7 +78,7 @@ const map = L.map("map", {
 const tileOpts = {
   maxZoom:18, maxNativeZoom:16, keepBuffer:1, noWrap:true,
   updateWhenIdle:false, updateWhenZooming:true,
-  attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB · Navi Open Waters/facha.dev/Digitraffic/Kystverket · Meteo Open-Meteo'
+  attribution:'© OpenStreetMap · Esri · Voli adsb.fi/adsb.lol/AvioADSB/Flightradar24 · Navi Open Waters/facha.dev/Digitraffic/Kystverket/EuRIS/Hormuz Monitor · Meteo Open-Meteo'
 };
 L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", tileOpts).addTo(map);
 /* Etichette/confini SOPRA il meteo (build n): prima stavano nel pane tile
@@ -715,6 +715,7 @@ async function loadFlights(signal){
   for(let i=0,added=true;added;i++){ added=false;
     for(const sec of sectors) if(sec[i]){ balanced.push(sec[i]); added=true; } }
   const centers = [priority, ...head, ...balanced];
+  const southFr=clamp(b.getSouth(),-80,80), northFr=clamp(b.getNorth(),-80,80), westFr=clamp(b.getWest(),-180,180), eastFr=clamp(b.getEast(),-180,180);
   const radius = z <= 6 ? 250 : clamp(Math.round(map.distance(map.getCenter(), b.getNorthEast())/1852), 40, 250);
   const militaryIds = new Set(); let ok = 0, errors = 0; const found = new Map();
   const routes = flightRoutes(radius);
@@ -879,6 +880,45 @@ async function loadFlights(signal){
   const missing = centers.filter(([lat,lon])=>!loadedKeys.has(lat.toFixed(1)+","+lon.toFixed(1)));
   coverageTotal = centers.length; coverageLoaded = centers.length - missing.length;
   startCoverageQueue(missing, radius, militaryIds);
+
+  /* Flightradar24 feed pubblico non ufficiale (build 20261231b),
+     verificato dal vivo 2026-12-31: diretto CORS solo proprio dominio,
+     via corsproxy 200 CORS *, full_count ~13.500 nel mondo, risposta
+     cappata 1.500 per bounds. Aggiunge MLAT/FLARM/satellitare/FAA che
+     adsb.lol/fi non vedono. Vista suddivisa in max 6 tasselli, cache
+     45 s, background: mai bloccante, dedupe hex con posizione fresca. */
+  if(sourceReady("flightradar24")){
+    const frTiles=[]; const rows=z<=3?2:1, cols=z<=2?3:z<=4?2:1;
+    for(let j=0;j<rows;j++) for(let i=0;i<cols;i++)
+      frTiles.push([northFr-(northFr-southFr)*j/rows, southFr+(northFr-southFr)*(rows-j-1)/rows,
+                    westFr+(eastFr-westFr)*i/cols, westFr+(eastFr-westFr)*(i+1)/cols]);
+    (async()=>{
+      let frOk=0;
+      await inBatches(frTiles.map(([n,so,w,e])=>async()=>{
+        const base=`https://data-cloud.flightradar24.com/zones/fcgi/feed.js?bounds=${n.toFixed(2)},${so.toFixed(2)},${w.toFixed(2)},${e.toFixed(2)}&faa=1&satellite=1&mlat=1&flarm=1&adsb=1&gnd=1&air=1&vehicles=1&estimated=1&maxage=14400&gliders=1`;
+        for(const host of ["corsproxy.link","corsproxy.site"]){
+          try{
+            const data=await fetchJson(corsProxy(host,base),12000,null,45000);
+            frOk++;
+            for(const [id,v] of Object.entries(data)){
+              if(!Array.isArray(v)||v.length<10||typeof v[1]!=="number"||typeof v[2]!=="number") continue;
+              const hex=String(v[0]||id).toLowerCase(); if(!hex) continue;
+              const a={hex,flight:v[16]||v[13]||"",r:v[9]||"",t:v[8]||"",lat:v[1],lon:v[2],track:v[3],
+                gs:typeof v[5]==="number"?v[5]:undefined,alt_baro:typeof v[4]==="number"?(v[4]<=0?"ground":v[4]):undefined,
+                desc:"",ownOp:"",category:undefined};
+              const prev=flights.get(hex);
+              if(prev && Date.now()-prev.seenAt<15000 && !String(prev.source||"").includes("Flightradar24")) continue;
+              flights.set(hex,{hex:a.hex,flight:a.flight,r:a.r,t:a.t,lat:a.lat,lon:a.lon,track:a.track,gs:a.gs,
+                alt_baro:a.alt_baro,desc:"",ownOp:"",emitter:undefined,category:classifyFlight(a,militaryIds),
+                source:"Flightradar24",seenAt:Date.now(),_h:stableHash(hex)});
+            }
+            renderMarkers(); break;
+          }catch(err){ sourceFailed("flightradar24",err); }
+        }
+      }),3,null);
+      if(frOk) sourceOk("flightradar24",{count:flights.size});
+    })();
+  }
   return {ok, errors, count:found.size, coverage:{loaded:coverageLoaded,total:coverageTotal}};
 }
 let coverageTotal = 0, coverageLoaded = 0, coverageTimer = null, coverageGen = 0;
@@ -1068,6 +1108,47 @@ async function loadShips(signal){
       for(const [id,x] of found) ships.set(id,x);
       renderMarkers();
     }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("kystverket", e); }
+  })());
+
+  /* EuRIS (build 20261231b): vie navigabili interne europee, verificato
+     2026-12-31 via proxy 200 CORS * (diretto niente CORS), Rotterdam
+     count 2.279, pagina max 100. Dati anonimizzati: niente MMSI/nome,
+     id sintetico stabile per trackId. Solo Europa in vista, max 5 pagine. */
+  if(b.intersects(L.latLngBounds([42,-5],[60,32])) && sourceReady("euris")) shipSources.push((async()=>{
+    const base=`https://www.eurisportal.eu/api/v3/tracks/bounding-box?minLon=${west.toFixed(2)}&minLat=${south.toFixed(2)}&maxLon=${east.toFixed(2)}&maxLat=${north.toFixed(2)}&pageSize=100`;
+    for(let page=0;page<5;page++){
+      try{
+        const data=await fetchJson(corsProxy(page%2?"corsproxy.site":"corsproxy.link",`${base}&skip=${page*100}`),12000,signal,180000);
+        ok++; sourceOk("euris");
+        for(const t of data.items||[]){
+          if(typeof t.lat!=="number"||typeof t.lon!=="number") continue;
+          addShip(found,{mmsi:"euris-"+(t.trackId||t.name),name:"Imbarcazione fluviale (EuRIS)",type:undefined,
+            lat:t.lat,lon:t.lon,sog:t.speedGround,cog:t.courseGround,heading:t.courseGround,
+            source:"EuRIS vie navigabili",positionAt:t.positionMeasuredAt});
+        }
+        for(const [id,x] of found) ships.set(id,x);
+        renderMarkers();
+        if(!data.items?.length || (page+1)*100>=(data.count||0)) break;
+      }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("euris",e); break; }
+    }
+  })());
+  /* Hormuz Monitor (build 20261231b): Golfo Persico/Oman, verificato
+     2026-12-31 via proxy 200 CORS *, 2.670 navi, aggiornamento ~30 min,
+     CC BY 4.0. Payload ~0,9 MB: solo se Golfo in vista, cache 30 min. */
+  if(b.intersects(L.latLngBounds([22,48],[30,60])) && sourceReady("hormuz")) shipSources.push((async()=>{
+    try{
+      const data=await fetchJson(corsProxy("corsproxy.link","https://hormuz.data-tracking.net/api/ships"),20000,signal,1800000);
+      ok++; sourceOk("hormuz");
+      for(const v of Array.isArray(data)?data:[]){
+        const lat=v.latitude??v.lat, lon=v.longitude??v.lon;
+        if(typeof lat!=="number"||typeof lon!=="number") continue;
+        addShip(found,{mmsi:v.mmsi||v.ais_mmsi,name:v.name,vesselType:v.ship_category||v.category,
+          lat,lon,sog:v.speed??v.sog,cog:v.course??v.cog,heading:v.heading,
+          destination:v.destination,source:"Hormuz Ship Monitor",positionAt:v.timestamp||v.updated_at});
+      }
+      for(const [id,x] of found) ships.set(id,x);
+      renderMarkers();
+    }catch(e){ if(signal.aborted) throw e; errors++; sourceFailed("hormuz",e); }
   })());
   await Promise.allSettled(shipSources);
   if(signal.aborted) throw new Error("abort");
@@ -3586,7 +3667,29 @@ const SAT_GROUPS = [
   {group:"visual", cat:"osservazione"},
   {group:"cubesat", cat:"comunicazione"},
   {group:"amateur", cat:"comunicazione"},
-  {group:"geo", cat:"comunicazione"}
+  {group:"geo", cat:"comunicazione"},
+  /* Build 20261231b, verificati 2026-12-31 CSV/CORS *: oneweb 683,
+     kuiper 451, qianfan 275, hulianwang 266, globalstar 36,
+     orbcomm 14, ses 71, eutelsat 29, telesat 17, other-comm 31,
+     x-comm 58, gnss 156, military 94, radar 10, engineering 34,
+     education 6. Active completo 17.026/2,5 MB resta fuori:
+     propagazione telefono; Starlink resta campione dedicato. */
+  {group:"oneweb", cat:"comunicazione"},
+  {group:"kuiper", cat:"comunicazione"},
+  {group:"qianfan", cat:"comunicazione"},
+  {group:"hulianwang", cat:"comunicazione"},
+  {group:"globalstar", cat:"comunicazione"},
+  {group:"orbcomm", cat:"comunicazione"},
+  {group:"ses", cat:"comunicazione"},
+  {group:"eutelsat", cat:"comunicazione"},
+  {group:"telesat", cat:"comunicazione"},
+  {group:"other-comm", cat:"comunicazione"},
+  {group:"x-comm", cat:"comunicazione"},
+  {group:"gnss", cat:"navigazione"},
+  {group:"military", cat:"osservazione"},
+  {group:"radar", cat:"osservazione"},
+  {group:"engineering", cat:"osservazione"},
+  {group:"education", cat:"osservazione"}
 ];
 let satTimer = null, satLoaded = false, satLoading = null, issLive = null, issLiveAt = 0;
 const MU = 398600.4418, RE = 6378.137; /* km^3/s^2, raggio terrestre km */
@@ -3758,7 +3861,7 @@ async function loadSatellites(){
   satLoading = (async ()=>{
     let groups = null;
     try{
-      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements-20261231a")||"null");
+      const cached = JSON.parse(localStorage.getItem("waradar-sat-elements-20261231b")||"null");
       if(cached && Date.now()-cached.t < 6*3600*1000) groups = cached.groups;
     }catch(e){}
     if(!groups){
@@ -3768,7 +3871,7 @@ async function loadSatellites(){
         if(Array.isArray(data) && data.length) groups[g.group] = data;
       }));
       if(!Object.keys(groups).length) groups = null;
-      else try{ localStorage.setItem("waradar-sat-elements-20261231a", JSON.stringify({t:Date.now(), groups})); }catch(e){}
+      else try{ localStorage.setItem("waradar-sat-elements-20261231b", JSON.stringify({t:Date.now(), groups})); }catch(e){}
     }
     const keptStarlink=[...satellites.values()].filter(s=>s.category==="starlink");
     satellites.clear();

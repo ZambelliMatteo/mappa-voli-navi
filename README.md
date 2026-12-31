@@ -4,6 +4,55 @@ WAVRadar è il nome del sito (titolo pagina, intestazione e README): **W** = Wat
 
 Sito statico per GitHub Pages con mappa mondiale interattiva di voli, navi e meteo.
 
+## Build 20261231b — tutte le fonti gratuite raggiungibili
+
+Ricerca esaustiva altre API America/Europa/Asia/Oceania/Africa,
+verificate dal vivo 2026-12-31 (status, CORS, conteggi):
+
+- **Aerei — Flightradar24 aggiunto**: feed pubblico non ufficiale,
+  diretto CORS solo proprio dominio, via proxy pubblici 200 CORS *,
+  full_count circa 13.500 nel mondo, risposta cappata 1.500 per
+  bounds. Vista suddivisa in max 6 tasselli, cache 45 s, background,
+  dedupe hex. Aggiunge MLAT/FLARM/satellitare/FAA non visti da
+  adsb.lol/adsb.fi/AvioADSB. Feed non ufficiale: può cambiare o
+  limitare senza preavviso, fallback resta sulle altre fonti.
+- **Navi — EuRIS aggiunto**: vie navigabili interne europee, via
+  proxy 200 CORS * (diretto niente CORS), Rotterdam count 2.279,
+  pagina max 100, max 5 pagine, dati anonimizzati senza MMSI/nome.
+  Attribuzione: API/Service Tracks incorporated from EuRIS
+  (eurisportal.eu).
+- **Navi — Hormuz Ship Monitor aggiunto**: Golfo Persico/Oman, via
+  proxy 200 CORS *, 2.670 navi, aggiornamento circa 30 min, CC BY
+  4.0, payload circa 0,9 MB quindi solo con Golfo in vista e cache
+  30 min.
+- **Satelliti — 16 gruppi CelesTrak aggiunti**: oneweb 683, kuiper
+  451, qianfan 275, hulianwang 266, globalstar 36, orbcomm 14, ses
+  71, eutelsat 29, telesat 17, other-comm 31, x-comm 58, gnss 156,
+  military 94, radar 10, engineering 34, education 6 (circa 2.200
+  oggetti in più, CSV/CORS * verificati).
+
+Scartate con motivo (verifica 2026-12-31): airplanes.live e
+adsb.one 403 chiave richiesta anche via proxy; ADS-B Exchange 402
+a pagamento; OpenSky 200 ma CORS solo propria origin e proxy 502;
+FlyItalyADSB chiave gratuita ma chiave esposta in statico;
+planedata.io 200 CORS * ma ignora bbox, mondo intero 1,9 MB a
+richiesta; AISHub solo contributori ricevitore, MarineTraffic 403
+Cloudflare, VesselFinder chiave/crediti, BarentsWatch OAuth con
+segreto non statico, Danish Maritime solo ZIP storici ~0,5 GB,
+Singapore MPA chiave, AIS-catcher chiave feeder; America/Oceania/
+Africa/Asia navi: nessun feed governativo live aperto trovato
+(archivi storici o commerciali). Satelliti: Space-Track/N2YO
+chiave, SatNOGS niente CORS e metadati senza elementi orbitali
+completi, active CelesTrak 17.026 oggetti/2,5 MB e Starlink
+11.159 restano campione per propagazione telefono.
+
+Limite onesto finale: "tutti" letteralmente non esiste gratis:
+aerei senza ricevitore/satellite commerciale in oceani e regioni
+remote, navi pieno oceano AIS satellitare a pagamento, satelliti
+catalogo completo con detriti e Starlink intero troppo pesanti da
+propagare sul telefono. WAVRadar ora unisce tutte le fonti
+gratuite senza chiave raggiungibili da browser statico trovate.
+
 ## Build 20261231a — percorso durante Insegui, scheda fissa
 
 Premendo "Insegui", percorso/rotta (e scia, o orbita per i satelliti)
@@ -569,6 +618,5 @@ l'Insegui e scheda mezzo fissa senza scroll orizzontale.
 Limiti che restano impossibili gratis: oceani e regioni remote senza
 ricevitori ADS-B volontari, AIS satellitare in pieno oceano a
 pagamento, catalogo satelliti letteralmente completo (decine di
-migliaia di oggetti inclusi detriti: OneWeb intero e Starlink intero
-restano fuori/campione per peso sul telefono), militari che bloccano
+migliaia di oggetti inclusi detriti: Starlink intero resta campione per peso sul telefono), militari che bloccano
 il tracciamento.
