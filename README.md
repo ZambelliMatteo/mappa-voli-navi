@@ -1,5 +1,10 @@
 # WAVRadar — voli, navi e satelliti in tempo reale
 
+## Build 20261231k — icone modalità ripristinate (2026-12-31)
+
+- Icone accanto a Voli/Navi/Satelliti di nuovo visibili anche su telefono, come prima degli stili mappa.
+- Riga modalità + selettore stili compattata (font, padding, icone e campioni più piccoli a 360–430 px) per far stare tutto nella stessa riga senza sovrapposizioni.
+
 ## Build 20261231j — 3 stili mappa (2026-12-31)
 
 - Selettore stile mappa compatto a destra, nella stessa riga di Voli/Navi/Satelliti: **Nero** (Esri Dark Gray, quella di prima tutta nera), **Verde** (Esri World Topo: pianure verdi, montagne e rilievi disegnati), **Sat.** (Esri World Imagery, foto satellite con etichette e confini sopra).

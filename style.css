@@ -543,8 +543,34 @@ body.nav-mode .leaflet-control-zoom{display:none}
   .map-style-switch{right:8px;top:calc(var(--topbar-h) + 16px + env(safe-area-inset-top))}
   .map-style-switch button{padding:4px 5px 3px}
   .mode-switch button{padding:8px 8px;font-size:13px}
-  .mode-switch .ic-mode{display:none}
   .quick-actions{top:calc(var(--topbar-h) + 68px + env(safe-area-inset-top));right:8px}
   .panel,.settings-panel{right:56px}
 }
 @media(min-width:760px){.map-style-switch{right:18px}}
+
+/* ---------- Build 20261231k: icone modalita ripristinate su telefono ----------
+   Icone vicino a Voli/Navi/Satelliti come prima degli stili mappa.
+   Riga compattata (font/padding/icone/campioni) per far stare modalita
+   e selettore stili nella stessa riga a 360-430px senza sovrapposizioni. */
+@media(max-width:430px){
+  .mode-switch{left:8px;padding:3px;gap:2px}
+  .mode-switch button{padding:7px 7px;font-size:12.5px;gap:4px;white-space:nowrap}
+  .mode-switch .ic-mode{display:inline-flex;width:15px;height:15px;flex:none}
+  .map-style-switch{right:8px;padding:3px;gap:1px}
+  .map-style-switch button{padding:3px 5px;font-size:8.5px;gap:1px}
+  .map-style-switch .style-swatch{width:19px;height:12px}
+}
+@media(max-width:390px){
+  .mode-switch button{padding:7px 6px;font-size:12px;gap:3px}
+  .mode-switch .ic-mode{width:14px;height:14px}
+  .map-style-switch button{padding:3px 4px;font-size:8px}
+  .map-style-switch .style-swatch{width:17px;height:11px}
+}
+@media(max-width:365px){
+  .mode-switch{left:6px}
+  .mode-switch button{padding:6px 5px;font-size:11.5px;gap:3px}
+  .mode-switch .ic-mode{width:13px;height:13px}
+  .map-style-switch{right:6px}
+  .map-style-switch button{padding:3px 3px;font-size:8px}
+  .map-style-switch .style-swatch{width:16px;height:11px}
+}
