@@ -1,3 +1,17 @@
+## Build 20270101c — cono direzione istantaneo (2027-01-01)
+
+Matteo: il cono non si aggiornava e deve essere sempre aggiornato.
+Cause rimosse: smoothing bussola/GPS (35% verso il nuovo heading a ogni
+evento), transizione CSS del cono di 0,25 s e, in modalità navigatore,
+rotazione mappa limitata a variazioni oltre 2° e al massimo ogni 250 ms.
+Ora ogni evento DeviceOrientation applica subito l'heading grezzo al DOM
+e un loop requestAnimationFrame riapplica l'ultimo heading a ogni frame
+del display, senza throttle: il limite reale è la frequenza con cui iOS
+consegna gli eventi bussola (tipicamente circa 60 Hz) e il refresh dello
+schermo, non un timer dell'app. Se arrivano sia evento assoluto sia
+relativo, vince l'assoluto per evitare salti tra due alpha diversi.
+Cono piccolo come build 20261231l e permessi bussola invariati.
+
 ## Build 20270101b — selettore mappa Satellitare più chiaro (2027-01-01)
 
 - Nel selettore dei 3 stili mappa la scritta abbreviata **Sat.** diventa **Satellitare** completa.

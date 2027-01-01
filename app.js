@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20270101b";
+const BUILD = "20270101c";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -3544,12 +3544,11 @@ $("#search").addEventListener("keydown",e=>{ if(e.key==="Enter") search(); });
    o, in movimento, dalla rotta GPS. Pulsante posizione: primo tocco
    centra e segue in modalita navigatore (mappa ruotata direzione su),
    secondo tocco spegne e raddrizza. Trascinare la mappa spegne il segui. */
-let userHeading = null, compassHeading = null, followMe = false, navBearing = 0, lastNavApply = 0;
+let userHeading = null, compassHeading = null, followMe = false, navBearing = 0;
 let compassState = "idle", compassWatchTimer = null, lastUserPos = null;
-function smoothHeading(prev, next){
-  if(prev===null || !isFinite(next)) return ((next%360)+360)%360;
-  let d = ((next - prev + 540) % 360) - 180;
-  return ((prev + d*0.35) % 360 + 360) % 360;
+let coneEl = null, headingRaf = null, absoluteOrientationSeen = false;
+function normalizeHeading(next){
+  return isFinite(next) ? ((next%360)+360)%360 : null;
 }
 function screenAngle(){
   const a = (screen.orientation && typeof screen.orientation.angle==="number") ? screen.orientation.angle
@@ -3566,19 +3565,41 @@ function compassHeadingFromEvent(e){
 }
 function applyHeading(){
   const h = compassHeading!==null ? compassHeading : userHeading;
-  const el = userMarker && userMarker.getElement && userMarker.getElement();
-  const cone = el && el.querySelector(".user-cone");
-  if(cone) cone.style.transform = h===null ? "scale(0)" :
+  if(!coneEl || !coneEl.isConnected){
+    const el = userMarker && userMarker.getElement && userMarker.getElement();
+    coneEl = el ? el.querySelector(".user-cone") : null;
+  }
+  if(coneEl) coneEl.style.transform = h===null ? "translate(-50%,-100%) scale(0)" :
     `translate(-50%,-100%) rotate(${followMe ? 0 : h}deg)`;
   if(followMe && h!==null){
-    const now = Date.now();
-    let d = Math.abs(((h - navBearing + 540) % 360) - 180);
-    if(d > 2 && now - lastNavApply > 250){
-      navBearing = h; lastNavApply = now;
+    navBearing = h;
+    map.getContainer().style.transform = `rotate(${-h}deg) scale(1.45)`;
+  }
+  startHeadingLoop();
+}
+function startHeadingLoop(){
+  if(headingRaf!==null || (compassHeading===null && userHeading===null)) return;
+  const tick = ()=>{
+    headingRaf = null;
+    /* Ultimo heading applicato a ogni frame del display: niente
+       throttle, smoothing o transizione CSS tra bussola e cono. */
+    const h = compassHeading!==null ? compassHeading : userHeading;
+    if(h===null) return;
+    if(!coneEl || !coneEl.isConnected){
+      const el = userMarker && userMarker.getElement && userMarker.getElement();
+      coneEl = el ? el.querySelector(".user-cone") : null;
+    }
+    if(coneEl) coneEl.style.transform =
+      `translate(-50%,-100%) rotate(${followMe ? 0 : h}deg)`;
+    if(followMe){
+      navBearing = h;
       map.getContainer().style.transform = `rotate(${-h}deg) scale(1.45)`;
     }
-  }
+    if(!document.hidden) headingRaf = requestAnimationFrame(tick);
+  };
+  headingRaf = requestAnimationFrame(tick);
 }
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) startHeadingLoop(); });
 function setFollowMe(on){
   followMe = on;
   const btn = $("#locateBtn");
@@ -3638,10 +3659,14 @@ function enableCompass(){
   return Promise.resolve(true);
 }
 function onOrientation(e){
+  /* Se arriva l'evento assoluto, ignora il duplicato relativo: i due
+     alpha possono differire e far saltare/fermare apparentemente il cono. */
+  if(e.type==="deviceorientationabsolute") absoluteOrientationSeen = true;
+  else if(absoluteOrientationSeen && typeof e.webkitCompassHeading!=="number") return;
   const h = compassHeadingFromEvent(e);
   if(h===null) return;
   const first = compassHeading===null;
-  compassHeading = smoothHeading(compassHeading, h);
+  compassHeading = normalizeHeading(h);
   compassState = "active";
   clearTimeout(compassWatchTimer);
   applyHeading();
@@ -3660,11 +3685,11 @@ function locate(center=false){
       userCircle=L.circle(userLatLng,{renderer:canvasRenderer,radius:pos.coords.accuracy||0,color:"#2f8cff",weight:1,fillOpacity:.08}).addTo(map);
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
     if(typeof pos.coords.heading==="number" && pos.coords.heading>=0 &&
-       (pos.coords.speed||0) > 0.5) userHeading = smoothHeading(userHeading, pos.coords.heading);
+       (pos.coords.speed||0) > 0.5) userHeading = normalizeHeading(pos.coords.heading);
     else if(lastUserPos){
       const dy=(userLatLng[0]-lastUserPos[0])*111320;
       const dx=(userLatLng[1]-lastUserPos[1])*111320*Math.cos(userLatLng[0]*Math.PI/180);
-      if(Math.hypot(dx,dy)>6) userHeading = smoothHeading(userHeading, (Math.atan2(dx,dy)*180/Math.PI+360)%360);
+      if(Math.hypot(dx,dy)>6) userHeading = normalizeHeading((Math.atan2(dx,dy)*180/Math.PI+360)%360);
     }
     lastUserPos = userLatLng.slice();
     applyHeading();

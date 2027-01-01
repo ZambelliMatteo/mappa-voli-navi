@@ -85,7 +85,7 @@ button:active{opacity:.75}
 .vehicle svg{width:20px;height:20px;overflow:visible}
 .ship-marker{width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:17px solid currentColor;filter:drop-shadow(0 1px 3px rgba(0,0,0,.8))}
 .user-icon{overflow:visible}
-.user-cone{position:absolute;left:50%;top:50%;width:64px;height:64px;transform-origin:50% 100%;transform:translate(-50%,-100%) scale(0);background:radial-gradient(circle at 50% 100%,rgba(47,140,255,.55),rgba(47,140,255,0) 70%);clip-path:polygon(50% 100%,18% 0,82% 0);pointer-events:none;transition:transform .25s linear}
+.user-cone{position:absolute;left:50%;top:50%;width:64px;height:64px;transform-origin:50% 100%;transform:translate(-50%,-100%) scale(0);background:radial-gradient(circle at 50% 100%,rgba(47,140,255,.55),rgba(47,140,255,0) 70%);clip-path:polygon(50% 100%,18% 0,82% 0);pointer-events:none;transition:none;will-change:transform}
 .user-dot{position:relative;width:18px;height:18px;border-radius:50%;background:#2f8cff;border:3px solid #fff;box-shadow:0 0 0 8px rgba(47,140,255,.24),0 2px 10px rgba(0,0,0,.5)}
 @media(min-width:760px){
   .topbar{left:18px;right:auto;width:520px}
