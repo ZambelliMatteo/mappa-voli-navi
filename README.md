@@ -1,3 +1,9 @@
+## Build 20270101a — cono direzione ripristinato come build 20261231l (2027-01-01)
+
+- Su richiesta di Matteo (aveva visto la versione vecchia in cache): cono direzione tornato esattamente come build 20261231l — 64 px sfumato, punto blu 18 px, transizione 0,25 s, cono nascosto finché non arriva una direzione.
+- Restano i permessi bussola della build m (richiesta diretta nel tocco, stati chiari, fallback GPS), che non cambiano l'aspetto del cono.
+- Resto del sito invariato.
+
 ## Build 20261231m — cono direzione telefono ben visibile (2026-12-31)
 
 - Cono direzione molto piu grande e contrastato (120 px, bordo chiaro, sopra veicoli/etichette): il cono blu mostra dove punta il telefono.

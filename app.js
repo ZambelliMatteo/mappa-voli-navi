@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20261231m";
+const BUILD = "20270101a";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche
@@ -3567,12 +3567,9 @@ function compassHeadingFromEvent(e){
 function applyHeading(){
   const h = compassHeading!==null ? compassHeading : userHeading;
   const el = userMarker && userMarker.getElement && userMarker.getElement();
-  const cone = el && el.querySelector(".user-heading");
-  if(cone){
-    cone.classList.toggle("no-heading", h===null);
-    cone.style.transform = h===null ? "rotate(0deg)" :
-      `rotate(${followMe ? 0 : h}deg)`;
-  }
+  const cone = el && el.querySelector(".user-cone");
+  if(cone) cone.style.transform = h===null ? "scale(0)" :
+    `translate(-50%,-100%) rotate(${followMe ? 0 : h}deg)`;
   if(followMe && h!==null){
     const now = Date.now();
     let d = Math.abs(((h - navBearing + 540) % 360) - 180);
@@ -3659,7 +3656,7 @@ function locate(center=false){
   locateWatch = navigator.geolocation.watchPosition(pos=>{
     userLatLng=[pos.coords.latitude,pos.coords.longitude];
     if(!userMarker){
-      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon user-icon",html:'<div class="user-heading no-heading"><svg viewBox="0 0 120 120" aria-hidden="true"><path class="user-cone-fill" d="M60 60 L34 6 Q60 -4 86 6 Z"/><path class="user-cone-edge" d="M60 60 L34 6 Q60 -4 86 6 Z"/></svg></div><div class="user-dot"></div>',iconSize:[120,120],iconAnchor:[60,60]}),zIndexOffset:2000,interactive:false}).addTo(map);
+      userMarker=L.marker(userLatLng,{icon:L.divIcon({className:"vehicle-icon user-icon",html:'<div class="user-cone"></div><div class="user-dot"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).addTo(map);
       userCircle=L.circle(userLatLng,{renderer:canvasRenderer,radius:pos.coords.accuracy||0,color:"#2f8cff",weight:1,fillOpacity:.08}).addTo(map);
     } else { userMarker.setLatLng(userLatLng); userCircle.setLatLng(userLatLng).setRadius(pos.coords.accuracy||0); }
     if(typeof pos.coords.heading==="number" && pos.coords.heading>=0 &&
