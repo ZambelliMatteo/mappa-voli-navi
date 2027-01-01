@@ -578,3 +578,40 @@ body.nav-mode .leaflet-control-zoom{display:none}
 /* Build l: etichette fusi orari */
 .tz-label{background:rgba(7,17,31,.82);border:1px solid rgba(125,211,252,.55);border-radius:8px;color:#e0f2fe;font-size:11px;font-weight:700;line-height:1.25;padding:3px 6px;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .tz-label small{display:block;font-size:10px;font-weight:600;color:#bae6fd}
+
+/* ---------- Build 20270101b: Satellitare completo e icone stili ----------
+   Le tre anteprime ora hanno simboli riconoscibili (luna, montagne,
+   globo con satellite) e la terza scritta non e piu abbreviata.
+   Su telefono si compatta solo la riga: restano le icone Voli/Navi/
+   Satelliti e i 3 stili nella stessa riga. */
+.map-style-switch button{letter-spacing:-.01em;white-space:nowrap}
+.style-swatch{display:grid;place-items:center;overflow:hidden;color:#fff}
+.style-icon{width:17px;height:12px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 1px rgba(0,0,0,.55))}
+.sw-nero{background:linear-gradient(145deg,#02050a,#26384a)}
+.sw-terreno{background:linear-gradient(160deg,#9ccc65 0 42%,#2e7d4f 42% 72%,#7a5a32 72%)}
+.sw-satellite{background:radial-gradient(circle at 35% 68%,#69a86b 0 18%,transparent 19%),radial-gradient(circle at 68% 38%,#c2b280 0 13%,transparent 14%),linear-gradient(150deg,#123f73,#2b7a9e 58%,#315c46)}
+@media(max-width:430px){
+  .mode-switch{gap:1px;padding:3px}
+  .mode-switch button{padding:7px 7px;font-size:12.5px;gap:4px}
+  .mode-switch .ic-mode{width:15px;height:15px}
+  .map-style-switch{gap:0;padding:3px}
+  .map-style-switch button{padding:3px 4px;font-size:8.5px;gap:1px}
+  .map-style-switch .style-swatch{width:22px;height:13px}
+  .style-icon{width:18px;height:12px}
+}
+@media(max-width:390px){
+  .mode-switch button{padding:7px 6px;font-size:12px;gap:3px}
+  .mode-switch .ic-mode{width:14px;height:14px}
+  .map-style-switch button{padding:3px 3px;font-size:8.2px}
+  .map-style-switch .style-swatch{width:20px;height:12px}
+  .style-icon{width:17px;height:11px}
+}
+@media(max-width:365px){
+  .mode-switch{left:6px}
+  .mode-switch button{padding:6px 5px;font-size:11.5px;gap:3px}
+  .mode-switch .ic-mode{width:13px;height:13px}
+  .map-style-switch{right:6px;padding:3px}
+  .map-style-switch button{padding:3px 3px;font-size:8px}
+  .map-style-switch .style-swatch{width:19px;height:12px}
+  .style-icon{width:16px;height:11px}
+}

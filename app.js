@@ -1,5 +1,5 @@
 "use strict";
-const BUILD = "20270101a";
+const BUILD = "20270101b";
 const $ = (s) => document.querySelector(s);
 /* Build r: altezza topbar misurata -> --topbar-h, così barra modalità,
    azioni rapide e pannelli stanno sempre sotto, mai sovrapposti, anche

@@ -34,7 +34,7 @@
     if(_s.animations===false)_r.classList.add("no-anim");
   }catch(e){}
   </script>
-  <link rel="stylesheet" href="style.css?v=20270101a">
+  <link rel="stylesheet" href="style.css?v=20270101b">
 </head>
 <body>
   <main id="app">
@@ -66,6 +66,9 @@
       <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
       <symbol id="i-satellite" viewBox="0 0 24 24"><path d="M13 7 9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4 6-6-4-4Z"/><path d="m16 8 3-3"/><path d="M17.5 2.5a2.12 2.12 0 0 1 3 3"/></symbol>
+      <symbol id="i-style-black" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/><path d="M19 3v3"/><path d="M17.5 4.5h3"/></symbol>
+      <symbol id="i-style-terrain" viewBox="0 0 24 24"><path d="m3 20 5.5-9 4 5.5L16 11l5 9Z"/><circle cx="18" cy="5" r="2"/></symbol>
+      <symbol id="i-style-satellite" viewBox="0 0 24 24"><circle cx="10" cy="14" r="6"/><path d="M4.5 11.5c3.5 1.7 7.5 1.7 11 0"/><path d="M10 8c-1.8 3.8-1.8 8.2 0 12"/><path d="m16.5 3.5 4 4-2.5 2.5-4-4Z"/><path d="m14 6-2.5 2.5"/><path d="m18 2 3 3"/></symbol>
       <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></symbol>
       <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></symbol>
@@ -102,9 +105,9 @@
       <button id="modeSats" type="button" aria-pressed="false"><svg class="ic ic-mode" aria-hidden="true"><use href="#i-satellite"></use></svg>Satelliti</button>
     </nav>
     <div class="map-style-switch glass" role="group" aria-label="Stile mappa">
-      <button type="button" data-map-style="nero" aria-pressed="true" title="Mappa nera" aria-label="Stile mappa nero"><span class="style-swatch sw-nero" aria-hidden="true"></span><span>Nero</span></button>
-      <button type="button" data-map-style="terreno" aria-pressed="false" title="Terreno verde con montagne e pianure" aria-label="Stile mappa terreno verde"><span class="style-swatch sw-terreno" aria-hidden="true"></span><span>Verde</span></button>
-      <button type="button" data-map-style="satellite" aria-pressed="false" title="Mappa satellite" aria-label="Stile mappa satellite"><span class="style-swatch sw-satellite" aria-hidden="true"></span><span>Sat.</span></button>
+      <button type="button" data-map-style="nero" aria-pressed="true" title="Mappa nera" aria-label="Stile mappa nero"><span class="style-swatch sw-nero" aria-hidden="true"><svg class="style-icon"><use href="#i-style-black"></use></svg></span><span>Nero</span></button>
+      <button type="button" data-map-style="terreno" aria-pressed="false" title="Terreno verde con montagne e pianure" aria-label="Stile mappa terreno verde"><span class="style-swatch sw-terreno" aria-hidden="true"><svg class="style-icon"><use href="#i-style-terrain"></use></svg></span><span>Verde</span></button>
+      <button type="button" data-map-style="satellite" aria-pressed="false" title="Mappa satellitare" aria-label="Stile mappa satellitare"><span class="style-swatch sw-satellite" aria-hidden="true"><svg class="style-icon"><use href="#i-style-satellite"></use></svg></span><span>Satellitare</span></button>
     </div>
     <div class="quick-actions">
       <button id="playlistsBtn" class="icon-btn glass" type="button" title="Playlist preferiti" aria-label="Playlist preferiti"><svg class="ic" aria-hidden="true"><use href="#i-list"></use></svg></button>
@@ -170,7 +173,7 @@
         </div>
         <div id="diagBody" class="diag-body">In attesa del primo caricamento…</div>
       </div>
-      <p class="build">WAVRadar (Water · Air · Void) · Build 20270101a · cono direzione come build 20261231l</p>
+      <p class="build">WAVRadar (Water · Air · Void) · Build 20270101b · selettore mappa Satellitare più chiaro</p>
       </div>
     </section>
 
@@ -323,6 +326,6 @@
     <div id="followBar" class="follow-bar glass" hidden><span class="follow-dot" aria-hidden="true"></span><span id="followText">Inseguo…</span><button id="followStop" type="button">Stop</button></div>
   </main>
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script defer src="app.js?v=20270101a"></script>
+  <script defer src="app.js?v=20270101b"></script>
 </body>
 </html>

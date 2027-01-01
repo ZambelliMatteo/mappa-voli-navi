@@ -1,3 +1,9 @@
+## Build 20270101b — selettore mappa Satellitare più chiaro (2027-01-01)
+
+- Nel selettore dei 3 stili mappa la scritta abbreviata **Sat.** diventa **Satellitare** completa.
+- Anteprime con icone riconoscibili: luna per **Nero**, montagne per **Verde**, globo con satellite per **Satellitare**.
+- Riga telefono 360–430 px compattata senza togliere le icone accanto a Voli/Navi/Satelliti; scelta stile sempre ricordata in localStorage.
+
 ## Build 20270101a — cono direzione ripristinato come build 20261231l (2027-01-01)
 
 - Su richiesta di Matteo (aveva visto la versione vecchia in cache): cono direzione tornato esattamente come build 20261231l — 64 px sfumato, punto blu 18 px, transizione 0,25 s, cono nascosto finché non arriva una direzione.
